@@ -1,0 +1,1429 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>LFC TV v1.1</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: #081725;
+      color: #f4f7fa;
+      font-family: system-ui, sans-serif;
+      font-size: clamp(11px, min(1.12vw, 2vh), 22px);
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.65vw 1.6vw;
+      background: #10283d;
+      border-bottom: 3px solid #c4a46a;
+    }
+
+    header b {
+      font-size: 1.65em;
+      letter-spacing: 0.06em;
+    }
+
+    small,
+    .muted {
+      color: #b6cadd;
+    }
+
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding: 0.65vw 1.6vw;
+    }
+
+    h1 {
+      font-size: 1.5em;
+      margin: 0 0 0.3em;
+    }
+
+    h2 {
+      font-size: 1em;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: #b8d3e9;
+      margin: 0.2em 0 0.6em;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr 2.65fr 1fr 1fr 1fr;
+      gap: 0.6vw;
+      margin: 0.65vw 0;
+      align-items: stretch;
+      min-height: 19vh;
+    }
+
+    .tile,
+    section {
+      background: linear-gradient(155deg, #19384c, #102638);
+      border: 1px solid #426074;
+      border-radius: 10px;
+      padding: 0.65vw;
+      box-shadow: 0 2px 5px #0002;
+    }
+
+    .tile {
+      min-width: 0;
+    }
+
+    .tile h2 {
+      letter-spacing: 0.04em;
+    }
+
+    .tile small {
+      overflow-wrap: anywhere;
+    }
+
+    .value {
+      font-size: 1.65em;
+      font-weight: 700;
+      margin: 0.18em 0;
+    }
+
+    .tile .value {
+      font-size: 1.55em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .wide {
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr 1fr;
+      gap: 0.65vw;
+      margin-top: 0.65vw;
+    }
+
+    .dashboard {
+      display: grid;
+      grid-template-columns: 2.2fr 1fr;
+      gap: 0.65vw;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .leftstack {
+      display: grid;
+      gap: 0.65vw;
+      grid-template-rows: minmax(min-content, 1.3fr) auto minmax(min-content, 1fr);
+      align-content: stretch;
+    }
+
+    .bottomreports {
+      display: grid;
+      grid-template-columns: 1fr 1.65fr;
+      gap: 0.65vw;
+    }
+
+    .advisory {
+      font-size: 0.88em;
+      padding: 0.4vw 0.65vw;
+    }
+
+    .advisory h2 {
+      display: inline;
+      margin-right: 1em;
+    }
+
+    .flightbadge {
+      display: inline-block;
+      padding: 0.12em 0.5em;
+      border-radius: 4px;
+      font-weight: bold;
+      background: #44515d;
+      color: #fff;
+    }
+
+    .flightbadge.vfr {
+      background: #176b38;
+    }
+
+    .flightbadge.mvfr {
+      background: #235ba5;
+    }
+
+    .flightbadge.ifr {
+      background: #a52c35;
+    }
+
+    .flightbadge.lifr {
+      background: #8c327f;
+    }
+
+    .windgraphic {
+      float: left;
+      width: 6.6em;
+      height: 6.6em;
+      margin-right: 0.55em;
+    }
+
+    .winddetails {
+      font-size: 0.88em;
+      line-height: 1.45;
+      margin: 0.3em 0;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: center;
+    }
+
+    td,
+    th {
+      padding: 0.32em 0.15em;
+      border-bottom: 1px solid #35556e;
+    }
+
+    .forecast {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .forecast td,
+    .forecast th {
+      padding: 0.36em 0.12em;
+    }
+
+    .forecast td {
+      white-space: nowrap;
+    }
+
+    .forecast th:first-child,
+    .forecast td:first-child {
+      text-align: left;
+      color: #b8d3e9;
+      font-weight: bold;
+    }
+
+    .forecast tr:nth-child(even) {
+      background: #ffffff05;
+    }
+
+    .forecast tr:first-child {
+      background: #0d2539;
+    }
+
+    .forecast .vfr {
+      color: #72e49b;
+    }
+
+    .forecast .mvfr {
+      color: #83baff;
+    }
+
+    .forecast .ifr {
+      color: #ff8585;
+    }
+
+    .forecast .lifr {
+      color: #f58cf0;
+    }
+
+    .forecast .precip {
+      color: #83c8ff;
+      font-weight: 700;
+    }
+
+    .forecast .thunder {
+      color: #ffd18a;
+      font-weight: 700;
+    }
+
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-size: 0.72em;
+      margin: 0.4em 0;
+    }
+
+    .reportbox h2 {
+      margin-top: 0.4em;
+    }
+
+    .reportbox pre {
+      font-size: 0.83em;
+      line-height: 1.35;
+    }
+
+    button,
+    a {
+      color: #fff;
+      background: #315675;
+      border: 0;
+      border-radius: 5px;
+      padding: 0.5em 0.8em;
+      text-decoration: none;
+      cursor: pointer;
+      font: inherit;
+    }
+
+    .radarpanel {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .radartools {
+      display: flex;
+      gap: 0.3em;
+      align-items: center;
+      margin-bottom: 0.3em;
+    }
+
+    .radartools button {
+      padding: 0.15em 0.55em;
+      border: 1px solid #55748a;
+      background: #24455e;
+    }
+
+    #radarbox {
+      position: relative;
+      overflow: hidden;
+      background: #172735;
+      width: 100%;
+      flex: 1;
+      min-height: 22vh;
+      aspect-ratio: auto;
+      touch-action: none;
+      cursor: grab;
+    }
+
+    #radarbox canvas {
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      inset: 0;
+      object-fit: contain;
+    }
+
+    #radarstamp {
+      font-size: 0.75em;
+      margin-top: 0.3em;
+    }
+
+    .legend {
+      font-size: 0.76em;
+      display: flex;
+      gap: 0.6em;
+      flex-wrap: wrap;
+    }
+
+    footer {
+      margin-top: auto;
+      padding: 0.5vw 1.6vw;
+      color: #b6cadd;
+      font-size: 0.65em;
+    }
+
+    #media {
+      width: 100%;
+      height: 65vh;
+      object-fit: contain;
+    }
+
+    #notice {
+      white-space: pre-wrap;
+      font-size: 2em;
+    }
+
+    textarea {
+      width: 100%;
+      height: 40vh;
+      font: inherit;
+    }
+
+    #controls {
+      position: fixed;
+      bottom: 10px;
+      right: 15px;
+      display: flex;
+      gap: 6px;
+      font-size: 12px;
+      opacity: 0;
+    }
+
+    #controls:hover,
+    #controls:focus-within {
+      opacity: 1;
+    }
+
+    body.full #controls {
+      opacity: 0;
+    }
+
+    body.full #controls:hover {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <b>LOCKHART FLYING CLUB <small> / TV · v1.1</small></b>
+    <span id="clock"></span>
+  </header>
+
+  <main id="main"></main>
+
+  <footer>
+    50R • Nearby observations and model forecasts are informational only. Obtain an official weather briefing before flight.
+  </footer>
+
+  <div id="controls">
+    <button onclick="show('weather')">Weather</button>
+    <button onclick="show('radar')">Radar</button>
+    <button onclick="show('club')">Club</button>
+    <button onclick="show('media')">Media</button>
+    <button onclick="show('auto')">Auto</button>
+    <button onclick="document.documentElement.requestFullscreen?.(); document.body.classList.add('full')">Full screen</button>
+    <a href="/admin.html" target="_blank">Admin</a>
+  </div>
+
+  <script>
+    let mode = 'weather';
+    let page = 'weather';
+    let data = {};
+    let media = [];
+    let idx = 0;
+    let notice = '';
+    let timer;
+
+    const $ = (id) => document.getElementById(id);
+
+    const esc = (s) => String(s ?? '—').replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    }[c]));
+
+    const num = (x) => typeof x === 'number' && Number.isFinite(x);
+
+    const fmt = (x, unit = '') => (num(x) ? Math.round(x) + unit : '—');
+
+    const tile = (title, value, subtitle = '') => (
+      `<div class="tile">`
+      + `<h2>${title}</h2>`
+      + `<div class="value">${esc(value)}</div>`
+      + `<small>${esc(subtitle)}</small>`
+      + `</div>`
+    );
+
+    const local = (t) => new Date(t).toLocaleTimeString('en-US', {
+      timeZone: 'America/Chicago',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+
+    function clock() {
+      const now = new Date();
+      const central = now.toLocaleString('en-US', {
+        timeZone: 'America/Chicago',
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+      $('clock').textContent = `${central} CT • ${now.toISOString().slice(11, 16)}Z`;
+    }
+
+    setInterval(clock, 1000);
+    clock();
+
+    function fresh(key, seconds) {
+      return Date.now() / 1000 - (data[key]?.fetched || 0) < seconds
+        ? data[key].data
+        : null;
+    }
+
+    function gridRows() {
+      const grid = fresh('grid', 3600)?.properties;
+      if (!grid) return '';
+
+      function at(key, timeMs) {
+        const values = grid[key]?.values || [];
+        for (const entry of values) {
+          const [start, duration] = entry.validTime.split('/');
+          const match = duration.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?$/);
+          if (!match) continue;
+          const begin = Date.parse(start);
+          const minutes = (
+            Number(match[1] || 0) * 24 * 60
+            + Number(match[2] || 0) * 60
+            + Number(match[3] || 0)
+          );
+          const end = begin + minutes * 60000;
+          if (timeMs >= begin && timeMs < end) {
+            return entry.value;
+          }
+        }
+        return null;
+      }
+
+      const category = (val, limits) => {
+        if (!num(val)) return '';
+        if (val < limits[0]) return 'lifr';
+        if (val < limits[1]) return 'ifr';
+        if (val <= limits[2]) return 'mvfr';
+        return 'vfr';
+      };
+
+      return Array.from({ length: 6 }, (_, i) => {
+        const t = Math.ceil(Date.now() / 3600000) * 3600000 + i * 3600000;
+        const c = at('ceilingHeight', t);
+        const v = at('visibility', t);
+        const w = at('windSpeed', t);
+        const dir = at('windDirection', t);
+        const gust = at('windGust', t);
+        const thunder = at('probabilityOfThunder', t);
+        const pop = at('probabilityOfPrecipitation', t);
+
+        const ceilingFt = num(c) ? c * 3.28084 : null;
+        const visSm = num(v) ? v / 1609.344 : null;
+        const ceilingClass = num(ceilingFt) && ceilingFt > 0
+          ? category(ceilingFt, [500, 1000, 3000])
+          : '';
+        const ceilingText = num(c)
+          ? (c <= 0 ? 'None' : `${Math.round(c * 3.28084 / 100) * 100} ft`)
+          : '—';
+        const visText = num(v) ? (v / 1609.344).toFixed(1) : '—';
+        const windSpeed = num(w) ? Math.round(w * 0.539957) : '—';
+        const gustText = num(gust) ? `G${Math.round(gust * 0.539957)}` : '';
+        const popClass = num(pop) && pop >= 40 ? 'precip' : '';
+        const thunderClass = num(thunder) && thunder >= 20 ? 'thunder' : '';
+
+        return (
+          `<tr>`
+          + `<td>${local(t)}</td>`
+          + `<td class="${ceilingClass}">${ceilingText}</td>`
+          + `<td class="${category(visSm, [1, 3, 5])}">${visText}</td>`
+          + `<td>${fmt(dir, '°')} ${windSpeed}${gustText}</td>`
+          + `<td class="${popClass}">${fmt(pop, '%')}</td>`
+          + `<td class="${thunderClass}">${fmt(thunder, '%')}</td>`
+          + `</tr>`
+        );
+      }).join('');
+    }
+
+    function horizontalForecast() {
+      const rows = gridRows();
+      if (!rows) return '<p>Forecast unavailable</p>';
+
+      const tempTable = document.createElement('table');
+      tempTable.innerHTML = rows;
+      const cells = Array.from(tempTable.rows, (row) => (
+        Array.from(row.cells, (cell) => ({
+          html: cell.innerHTML,
+          cls: cell.className,
+        }))
+      ));
+
+      const labels = [
+        'CT',
+        'Ceiling AGL',
+        'Visibility SM',
+        'Wind kt (true)',
+        'Precip %',
+        'Thunder %',
+      ];
+
+      const body = labels.map((label, j) => (
+        `<tr><th>${label}</th>`
+        + cells.map((row) => `<td class="${row[j].cls}">${row[j].html}</td>`).join('')
+        + `</tr>`
+      )).join('');
+
+      return `<table class="forecast">${body}</table>`;
+    }
+
+    function ceilingDisplay(m) {
+      if (!m) return ['—', 'Observation unavailable'];
+
+      const layers = (m.clouds || [])
+        .filter((x) => num(x.base))
+        .sort((a, b) => a.base - b.base);
+
+      const ceiling = layers.find((x) => ['BKN', 'OVC', 'OVX', 'VV'].includes(x.cover));
+      if (ceiling) {
+        return [`${ceiling.base.toLocaleString()} ft`, `${ceiling.cover} • ceiling AGL`];
+      }
+
+      const raw = (m.rawOb || '').split(/\bRMK\b/)[0];
+      const rawCeiling = [...raw.matchAll(/\b(BKN|OVC|VV)(\d{3})\b/g)]
+        .sort((a, b) => Number(a[2]) - Number(b[2]))[0];
+      if (rawCeiling) {
+        return [`${(Number(rawCeiling[2]) * 100).toLocaleString()} ft`, `${rawCeiling[1]} • ceiling AGL`];
+      }
+
+      if (layers.length) {
+        return [
+          `${layers[0].base.toLocaleString()} ft`,
+          `${layers[0].cover} • lowest layer, no ceiling`,
+        ];
+      }
+
+      const rawLow = [...raw.matchAll(/\b(FEW|SCT)(\d{3})\b/g)]
+        .sort((a, b) => Number(a[2]) - Number(b[2]))[0];
+      if (rawLow) {
+        return [
+          `${(Number(rawLow[2]) * 100).toLocaleString()} ft`,
+          `${rawLow[1]} • lowest layer, no ceiling`,
+        ];
+      }
+
+      if (
+        /\b(CLR|SKC|NSC|NCD|CAVOK)\b/.test(raw)
+        || (m.clouds || []).some((x) => ['CLR', 'SKC', 'NSC', 'NCD'].includes(x.cover))
+      ) {
+        return ['CLR', 'No reported ceiling'];
+      }
+
+      return ['—', 'Ceiling unavailable'];
+    }
+
+    function aloft() {
+      const hourly = fresh('aloft', 3600)?.hourly;
+      if (!hourly) return 'Unavailable';
+
+      const closestIdx = hourly.time.reduce((best, timeStr, j) => (
+        Math.abs(Date.parse(timeStr + 'Z') - Date.now())
+          < Math.abs(Date.parse(hourly.time[best] + 'Z') - Date.now())
+          ? j
+          : best
+      ), 0);
+
+      const levels = [1000, 975, 950, 925, 900, 850, 800, 750, 700]
+        .map((p) => {
+          const get = (k) => hourly[`${k}_${p}hPa`]?.[closestIdx];
+          const z = get('geopotential_height');
+          const s = get('wind_speed');
+          const d = get('wind_direction');
+          const t = get('temperature');
+          if (![z, s, d, t].every(num)) return null;
+          return {
+            z: z * 3.28084,
+            u: s * Math.sin(d * Math.PI / 180),
+            v: s * Math.cos(d * Math.PI / 180),
+            t,
+          };
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.z - b.z);
+
+      return [3000, 6000].map((targetFt) => {
+        const j = levels.findIndex((x) => x.z >= targetFt);
+        if (j < 1) return `${targetFt} ft: unavailable`;
+
+        const lower = levels[j - 1];
+        const upper = levels[j];
+        const ratio = (targetFt - lower.z) / (upper.z - lower.z);
+        const mix = (k) => lower[k] + ratio * (upper[k] - lower[k]);
+
+        const u = mix('u');
+        const v = mix('v');
+        const dir = Math.round(((Math.atan2(u, v) * 180 / Math.PI + 360) % 360) / 10) * 10 || 360;
+        const speed = Math.round(Math.hypot(u, v));
+        const temp = Math.round(mix('t'));
+        return `${targetFt.toLocaleString()} ft: ${dir}° ${speed} kt / ${temp}°C`;
+      }).join('<br>');
+    }
+
+    function flightCat(m) {
+      if (!m) return 'Unknown';
+      if (['VFR', 'MVFR', 'IFR', 'LIFR'].includes(m.fltCat)) return m.fltCat;
+
+      const vis = typeof m.visib === 'string' ? parseFloat(m.visib) : m.visib;
+      const ceilings = (m.clouds || [])
+        .filter((x) => ['BKN', 'OVC', 'VV', 'OVX'].includes(x.cover) && num(x.base))
+        .map((x) => x.base);
+      const display = ceilingDisplay(m);
+      const base = ceilings.length
+        ? Math.min(...ceilings)
+        : (display[1].includes('no ceiling') || display[0] === 'CLR')
+          ? Infinity
+          : display[1].includes('ceiling AGL')
+            ? parseFloat(display[0].replace(/,/g, ''))
+            : null;
+
+      if (!num(vis) || base === null) return 'Unknown';
+      if (vis < 1 || base < 500) return 'LIFR';
+      if (vis < 3 || base < 1000) return 'IFR';
+      if (vis <= 5 || base <= 3000) return 'MVFR';
+      return 'VFR';
+    }
+
+    let radarTimer;
+
+    function radar() {
+      clearInterval(radarTimer);
+
+      const meta = fresh('radar', 1800)?.meta?.valid;
+      const stamp = Date.parse(meta);
+      if (!Number.isFinite(stamp)) {
+        $('main').innerHTML = '<h1>Regional radar</h1><section>Radar timestamp unavailable</section>';
+        return;
+      }
+
+      const z = 8;
+      const lon = -97.6724;
+      const lat = 29.8503 * Math.PI / 180;
+      const x = Math.floor((lon + 180) / 360 * 256);
+      const y = Math.floor((1 - Math.asinh(Math.tan(lat)) / Math.PI) / 2 * 256);
+
+      $('main').innerHTML = `
+        <h1>
+          Regional radar
+          <div class="legend">
+            <span style="color:#43d17c">● VFR</span>
+            <span style="color:#58aaff">● MVFR</span>
+            <span style="color:#ff5757">● IFR</span>
+            <span style="color:#ed65e9">● LIFR</span>
+            <span>● Unknown</span>
+          </div>
+          <small>IEM NEXRAD / Esri • 25/50 NM rings</small>
+        </h1>
+        <div id="radartime"></div>
+        <div id="radarmap" style="display:grid;grid-template-columns:repeat(3,1fr);width:min(75vw,65vh);margin:auto"></div>
+      `;
+
+      const map = $('radarmap');
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const cell = document.createElement('div');
+          const baseTile = `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y + dy}/${x + dx}`;
+          cell.style.cssText = `position:relative;aspect-ratio:1;background-size:cover;background-image:url(${baseTile})`;
+
+          const img = document.createElement('img');
+          img.style.cssText = 'width:100%;height:100%;position:absolute';
+          img.dataset.xy = `${x + dx}/${y + dy}`;
+
+          cell.append(img);
+          map.append(cell);
+        }
+      }
+
+      let frameIdx = 0;
+      function frame() {
+        if (page !== 'radar') {
+          clearInterval(radarTimer);
+          return;
+        }
+        const t = new Date(stamp - (12 - frameIdx) * 300000);
+        const key = t.toISOString().slice(0, 16).replace(/[-T:]/g, '');
+        $('radartime').textContent = `${t.toLocaleString('en-US', { timeZone: 'America/Chicago' })} CT • historical radar`;
+        for (const img of map.querySelectorAll('img')) {
+          img.src = `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/ridge::USCOMP-N0Q-${key}/${z}/${img.dataset.xy}.png`;
+        }
+        frameIdx = (frameIdx + 1) % 13;
+      }
+
+      frame();
+      radarTimer = setInterval(frame, 1000);
+    }
+
+    let zoom = Number(localStorage.getItem('radarZoom')) || 8;
+    let centerLat = 29.8503;
+    let centerLon = -97.6724;
+    let paused = false;
+    zoom = Math.max(6, Math.min(10, zoom));
+
+    let inlineKey = null;
+    let inlineFrames = [];
+    let inlineIndex = 0;
+    let inlineBusy = false;
+
+    function radarChange(delta) {
+      zoom = Math.max(6, Math.min(10, zoom + delta));
+      localStorage.setItem('radarZoom', zoom);
+      inlineKey = null;
+      inlineFrames = [];
+      inlineRadar();
+    }
+
+    function radarHome() {
+      centerLat = 29.8503;
+      centerLon = -97.6724;
+      zoom = 8;
+      radarChange(0);
+    }
+
+    function inlineRadar() {
+      const box = $('radarbox');
+      if (!box || inlineBusy) return;
+
+      const stamp = Date.parse(fresh('radar', 1800)?.meta?.valid);
+      if (!Number.isFinite(stamp) || Date.now() - stamp > 1800000) {
+        $('radarstamp').textContent = 'Radar unavailable or stale';
+        box.querySelector('canvas').getContext('2d').clearRect(0, 0, 384, 284);
+        inlineFrames = [];
+        inlineKey = null;
+        return;
+      }
+
+      const requestKey = [stamp, zoom, centerLat, centerLon, data.metar?.fetched].join();
+      if (inlineKey === requestKey && inlineFrames.length === 13) return;
+
+      inlineBusy = true;
+
+      const z = zoom;
+      const world = 256 * (2 ** z);
+      const px = (centerLon + 180) / 360 * world;
+      const py = (1 - Math.asinh(Math.tan(centerLat * Math.PI / 180)) / Math.PI) / 2 * world;
+      const left = px - 192;
+      const top = py - 142;
+
+      const load = (url) => new Promise((resolve) => {
+        const img = new Image();
+        const timeout = setTimeout(() => resolve(null), 12000);
+        img.onload = () => {
+          clearTimeout(timeout);
+          resolve(img);
+        };
+        img.onerror = () => {
+          clearTimeout(timeout);
+          resolve(null);
+        };
+        img.src = url;
+      });
+
+      async function layer(urlForTile) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 384;
+        canvas.height = 284;
+        const ctx = canvas.getContext('2d');
+        const jobs = [];
+
+        for (let x = Math.floor(left / 256); x <= Math.floor((left + 383) / 256); x++) {
+          for (let y = Math.floor(top / 256); y <= Math.floor((top + 283) / 256); y++) {
+            jobs.push(
+              load(urlForTile(x, y)).then((img) => {
+                if (img) ctx.drawImage(img, x * 256 - left, y * 256 - top, 256, 256);
+                return Boolean(img);
+              })
+            );
+          }
+        }
+
+        return (await Promise.all(jobs)).every(Boolean) ? canvas : null;
+      }
+
+      const esri = (name) => (x, y) => (
+        `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${name}/MapServer/tile/${z}/${y}/${x}`
+      );
+
+      const airports = [
+        ['50R', 29.8503, -97.6724],
+        ['KHYI', 29.8936, -97.8647],
+        ['KAUS', 30.1945, -97.6699],
+        ['KBAZ', 29.7045, -98.0422],
+        ['KEDC', 30.3975, -97.5664],
+        ['KGTU', 30.6788, -97.6794],
+        ['KSSF', 29.337, -98.471],
+        ['KSAT', 29.5337, -98.4698],
+      ];
+
+      const catColors = {
+        VFR: '#43d17c',
+        MVFR: '#58aaff',
+        IFR: '#ff5757',
+        LIFR: '#ed65e9',
+      };
+
+      (async () => {
+        const base = await layer(esri('World_Dark_Gray_Base'));
+        const labels = await layer(esri('World_Dark_Gray_Reference'));
+        const frames = [];
+
+        for (let i = 12; i >= 0; i--) {
+          const t = new Date(stamp - i * 300000);
+          const key = t.toISOString().slice(0, 16).replace(/[-T:]/g, '');
+          const radarLayer = await layer((x, y) => (
+            `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/ridge::USCOMP-N0Q-${key}/${z}/${x}/${y}.png`
+          ));
+
+          if (base && radarLayer) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 384;
+            canvas.height = 284;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(base, 0, 0);
+            ctx.drawImage(radarLayer, 0, 0);
+            if (labels) ctx.drawImage(labels, 0, 0);
+
+            for (const [id, lat, lon] of airports) {
+              const x = (lon + 180) / 360 * world - left;
+              const y = (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * world - top;
+
+              if (id === '50R') {
+                ctx.strokeStyle = '#b6cadd88';
+                ctx.setLineDash([4, 4]);
+                for (const nm of [25, 50]) {
+                  const radius = nm * world / (21600 * Math.cos(lat * Math.PI / 180));
+                  ctx.beginPath();
+                  ctx.arc(x, y, radius, 0, Math.PI * 2);
+                  ctx.stroke();
+                }
+                ctx.setLineDash([]);
+              }
+
+              const report = (fresh('metar', 1800) || [])
+                .filter((r) => r.icaoId === id && Date.now() / 1000 - r.obsTime < 5400)
+                .sort((a, b) => b.obsTime - a.obsTime)[0];
+              const color = catColors[flightCat(report)] || '#aab5bf';
+
+              ctx.fillStyle = id === '50R' ? '#ffdc83' : color;
+              ctx.beginPath();
+              ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+              ctx.fill();
+
+              ctx.font = 'bold 11px sans-serif';
+              ctx.strokeStyle = '#081827';
+              ctx.lineWidth = 3;
+              ctx.strokeText(id, x + 6, y - 4);
+              ctx.fillText(id, x + 6, y - 4);
+            }
+
+            frames.push({ c: canvas, t });
+            inlineFrames = frames.slice();
+          }
+        }
+
+        inlineKey = requestKey;
+        if (!frames.length && $('radarstamp')) {
+          $('radarstamp').textContent = 'Radar tiles unavailable';
+        }
+      })().finally(() => {
+        inlineBusy = false;
+      });
+    }
+
+    setInterval(() => {
+      const box = $('radarbox');
+      if (!box || !inlineFrames.length) return;
+
+      const frame = inlineFrames[
+        paused ? inlineFrames.length - 1 : inlineIndex++ % inlineFrames.length
+      ];
+      if (Date.now() - frame.t.getTime() > 5400000) {
+        $('radarstamp').textContent = 'Radar stale';
+        return;
+      }
+
+      box.querySelector('canvas').getContext('2d').drawImage(frame.c, 0, 0);
+      const latest = inlineFrames[inlineFrames.length - 1].t;
+      $('radarstamp').textContent = `${local(frame.t)} CT • frame | latest ${local(latest)} CT`;
+    }, 700);
+
+    function trend(m, reports) {
+      if (!m || !num(m.altim)) return '';
+
+      const earlier = reports
+        .filter((x) => (
+          x.icaoId === m.icaoId
+          && num(x.altim)
+          && m.obsTime - x.obsTime >= 9000
+          && m.obsTime - x.obsTime <= 12960
+        ))
+        .sort((a, b) => (
+          Math.abs(m.obsTime - a.obsTime - 10800) - Math.abs(m.obsTime - b.obsTime - 10800)
+        ))[0];
+
+      if (!earlier) return ' • Trend unavailable';
+
+      const delta = (m.altim - earlier.altim) * 0.02953;
+      const arrow = delta >= 0.02 ? '↑' : delta <= -0.02 ? '↓' : '→';
+      const sign = delta >= 0 ? '+' : '';
+      return ` • ${arrow} ${sign}${delta.toFixed(2)} in 3h`;
+    }
+
+    function solar() {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Chicago',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(new Date());
+
+      const getPart = (key) => Number(parts.find((p) => p.type === key).value);
+      const day = Date.UTC(getPart('year'), getPart('month') - 1, getPart('day'));
+
+      function times(dayUtc) {
+        const d = new Date(dayUtc);
+        const dayOfYear = (dayUtc - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400000 + 1;
+        const g = 2 * Math.PI / 365 * (dayOfYear - 1);
+        const eq = 229.18 * (
+          0.000075
+          + 0.001868 * Math.cos(g)
+          - 0.032077 * Math.sin(g)
+          - 0.014615 * Math.cos(2 * g)
+          - 0.040849 * Math.sin(2 * g)
+        );
+        const dec = (
+          0.006918
+          - 0.399912 * Math.cos(g)
+          + 0.070257 * Math.sin(g)
+          - 0.006758 * Math.cos(2 * g)
+          + 0.000907 * Math.sin(2 * g)
+          - 0.002697 * Math.cos(3 * g)
+          + 0.00148 * Math.sin(3 * g)
+        );
+        const lat = 29.8503 * Math.PI / 180;
+
+        return [91.033, 96].map((zenith) => {
+          const cosHa = (
+            (Math.cos(zenith * Math.PI / 180) - Math.sin(lat) * Math.sin(dec))
+            / (Math.cos(lat) * Math.cos(dec))
+          );
+          const ha = Math.acos(cosHa) * 180 / Math.PI;
+          return dayUtc + (720 - 4 * (-97.6724 - ha) - eq) * 60000;
+        });
+      }
+
+      let t = times(day);
+      const tomorrow = Date.now() > t[1];
+      if (tomorrow) t = times(day + 86400000);
+
+      const sunriseRaw = fresh('forecast', 3600)?.daily?.sunrise?.[0];
+      const sunriseLine = sunriseRaw
+        ? `Sunrise ${new Date(`2000-01-01T${sunriseRaw.slice(11)}:00`).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} CT<br>`
+        : '';
+
+      return `${sunriseLine}Sunset ${local(t[0])}<br>Civil twilight ends ${local(t[1])}${tomorrow ? ' (tomorrow)' : ''}`;
+    }
+
+    function advisories() {
+      const out = [];
+      const unknown = [];
+      const now = Date.now() / 1000;
+      const epoch = (x) => (typeof x === 'number' ? x : Date.parse(x) / 1000);
+
+      for (const k of ['sigmet', 'airmet']) {
+        const feed = fresh(k, 900);
+        if (data[k]?.error) unknown.push(k);
+        if (!feed || feed.type !== 'FeatureCollection' || !Array.isArray(feed.features)) {
+          unknown.push(k);
+          continue;
+        }
+
+        for (const feature of feed.features) {
+          const props = feature.properties || {};
+          const geom = feature.geometry;
+          const polys = geom?.type === 'Polygon'
+            ? [geom.coordinates]
+            : geom?.type === 'MultiPolygon'
+              ? geom.coordinates
+              : null;
+
+          if (!polys) {
+            if (
+              k === 'airmet'
+              && /FZL|FREEZ/i.test(String(props.hazard ?? props.type ?? ''))
+              && ['LineString', 'MultiLineString'].includes(geom?.type)
+            ) {
+              continue;
+            }
+            unknown.push(k);
+            continue;
+          }
+
+          let near = false;
+          for (const poly of polys) {
+            const ring = poly[0];
+            if (
+              !Array.isArray(ring)
+              || ring.length < 3
+              || !ring.every((p) => Array.isArray(p) && num(p[0]) && num(p[1]))
+            ) {
+              unknown.push(k);
+              continue;
+            }
+
+            const pts = ring.map((p) => [
+              (p[0] + 97.6724) * 60 * Math.cos(29.8503 * Math.PI / 180),
+              (p[1] - 29.8503) * 60,
+            ]);
+
+            let inside = false;
+            let dist = Infinity;
+            for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+              const [x, y] = pts[i];
+              const [u, v] = pts[j];
+              if ((y > 0) !== (v > 0) && 0 < (u - x) * (-y) / (v - y) + x) {
+                inside = !inside;
+              }
+              const dx = u - x;
+              const dy = v - y;
+              const q = Math.max(0, Math.min(1, -(x * dx + y * dy) / (dx * dx + dy * dy || 1)));
+              dist = Math.min(dist, Math.hypot(x + q * dx, y + q * dy));
+            }
+
+            if (inside || dist <= 50) near = true;
+          }
+
+          if (!near) continue;
+
+          const start = epoch(props.validTimeFrom ?? props.validTime ?? props.forecastTime);
+          const end = epoch(props.validTimeTo);
+
+          if (k === 'sigmet' && num(end) && end < now) continue;
+          if (k === 'sigmet' && num(start) && start > now) continue;
+          if (k === 'airmet' && num(start) && Math.abs(now - start) > 5400) continue;
+          if (!num(start)) {
+            unknown.push(k);
+            continue;
+          }
+
+          const rawLabel = [
+            props.hazard ?? props.airSigmetType ?? props.type,
+            props.severity,
+            props.qualifier,
+          ].filter((x) => typeof x === 'string').join(' ');
+
+          const label = rawLabel
+            .replace(/\bICE MOD\b/i, 'Moderate icing')
+            .replace(/\bTURB MOD\b/i, 'Moderate turbulence') || 'Advisory';
+
+          const level = [props.base ?? props.minFt, props.top ?? props.maxFt]
+            .filter((x) => x != null)
+            .join('–');
+
+          const prefix = k === 'airmet' ? 'G-AIRMET' : 'SIGMET';
+          out.push(
+            `${prefix} · ${label}${level ? ` · Levels ${level}` : ''} · ${local(start * 1000)} CT`
+          );
+        }
+      }
+
+      const msg = [...new Set(out)].map(esc).join(' • ');
+      const color = out.length || unknown.length ? '#f0c675' : '#76ce91';
+      const missingList = [...new Set(unknown)]
+        .map((k) => (k === 'airmet' ? 'G-AIRMET' : 'SIGMET'))
+        .join(', ');
+      const suffix = unknown.length
+        ? `${msg ? ' • ' : ''}Coverage incomplete — verify (${missingList})`
+        : out.length
+          ? ''
+          : 'No matching advisories within 50 NM';
+
+      return `<span style="color:${color}">${msg}${suffix}</span>`;
+    }
+
+    function densityAltitude(m) {
+      if (
+        !num(m?.altim)
+        || !num(m?.temp)
+        || m.altim < 850
+        || m.altim > 1100
+        || m.temp < -80
+        || m.temp > 60
+      ) {
+        return null;
+      }
+
+      const pressureAlt = 532 + 145366.45 * (1 - Math.pow(m.altim / 1013.25, 0.190284));
+      const densityAlt = pressureAlt + 120 * (m.temp - (15 - 1.9812 * pressureAlt / 1000));
+      return Math.round(densityAlt / 100) * 100;
+    }
+
+    function windGraphicSvg(m) {
+      let indicator = '';
+      if (num(m?.wdir) && m.wspd > 0) {
+        indicator = `
+          <g transform="rotate(${m.wdir} 40 40)" stroke="#e3c581" stroke-width="3">
+            <path d="M40 12V39 M34 31L40 39L46 31" fill="none"/>
+          </g>
+        `;
+      } else if (m?.wdir === 'VRB') {
+        indicator = `
+          <g stroke="#e3c581" stroke-width="2.5" fill="none">
+            <path d="M13 28A29 29 0 0 1 67 28 L60 25 M67 28L68 20 M67 52A29 29 0 0 1 13 52 L20 55 M13 52L12 60"/>
+          </g>
+        `;
+      } else if (m?.wspd === 0) {
+        indicator = '<circle cx="40" cy="40" r="5" stroke="#e3c581" fill="none"/>';
+      }
+
+      return `
+        <svg class="windgraphic" viewBox="0 0 80 80">
+          <circle cx="40" cy="40" r="35" fill="none" stroke="#7291aa"/>
+          <text x="40" y="9" text-anchor="middle" fill="white" font-size="8">N</text>
+          <text x="74" y="43" text-anchor="middle" fill="white" font-size="7">E</text>
+          <text x="40" y="77" text-anchor="middle" fill="white" font-size="7">S</text>
+          <text x="6" y="43" text-anchor="middle" fill="white" font-size="7">W</text>
+          <g transform="rotate(2 40 40)">
+            <rect x="34" y="12" width="12" height="56" fill="#64798a"/>
+            <path d="M40 24V56" stroke="white" stroke-dasharray="4 4"/>
+            <text x="40" y="22" fill="white" font-size="8" text-anchor="middle">18</text>
+            <text x="40" y="65" fill="white" font-size="8" text-anchor="middle">36</text>
+          </g>
+          ${indicator}
+        </svg>
+      `;
+    }
+
+    function weather() {
+      const oldBox = $('radarbox');
+      const oldStamp = $('radarstamp');
+      const now = Date.now() / 1000;
+      const reports = fresh('metar', 10800) || [];
+
+      let m;
+      for (const id of ['KHYI', 'KAUS', 'KBAZ']) {
+        const match = reports
+          .filter((x) => (
+            x.icaoId === id
+            && num(x.obsTime)
+            && now - x.obsTime >= -300
+            && now - x.obsTime <= 5400
+          ))
+          .sort((a, b) => b.obsTime - a.obsTime)[0];
+        if (match) {
+          m = match;
+          break;
+        }
+      }
+
+      const station = m?.icaoId || 'No fresh observation';
+      const age = m ? Math.round((now - m.obsTime) / 60) : null;
+      const alt = num(m?.altim) ? m.altim * 0.02953 : null;
+      const da = densityAltitude(m);
+
+      const wind = m?.wspd === 0
+        ? 'Calm'
+        : num(m?.wdir) && num(m?.wspd)
+          ? `${String(m.wdir || 360).padStart(3, '0')}° ${m.wspd} kt${num(m.wgst) ? ` G${m.wgst}` : ''}`
+          : m?.wdir === 'VRB'
+            ? `VRB ${m.wspd ?? '—'} kt`
+            : '—';
+
+      const components = [182, 2].map((heading, i) => {
+        const label = `RWY ${i ? 36 : 18}: `;
+        if (m?.wspd === 0) return `${label}Calm`;
+        if (!num(m?.wdir) || !num(m?.wspd)) {
+          return `${label}${m?.wdir === 'VRB' ? 'Variable direction' : 'Unavailable'}`;
+        }
+        const angle = (m.wdir - heading) * Math.PI / 180;
+        const head = Math.round(m.wspd * Math.cos(angle));
+        const cross = Math.round(Math.abs(m.wspd * Math.sin(angle)));
+        const gustCross = num(m.wgst) ? Math.round(Math.abs(m.wgst * Math.sin(angle))) : null;
+        const side = cross ? ` ${Math.sin(angle) > 0 ? 'R' : 'L'}` : '';
+        const gustNote = gustCross !== null ? ` (gust cross ${gustCross})` : '';
+        return `${label}${Math.abs(head)} kt ${head < 0 ? 'tail' : 'head'}, ${cross} kt cross${side}${gustNote}`;
+      });
+
+      const tafs = fresh('taf', 43200) || [];
+      let taf;
+      for (const id of ['KHYI', 'KAUS']) {
+        taf = tafs.find((t) => (
+          t.icaoId === id
+          && num(t.validTimeFrom)
+          && num(t.validTimeTo)
+          && t.validTimeFrom <= now
+          && t.validTimeTo > now
+        ));
+        if (taf) break;
+      }
+
+      const [ceilingVal, ceilingSub] = ceilingDisplay(m);
+      const flightBadge = m
+        ? `<span class="flightbadge ${flightCat(m).toLowerCase()}">${esc(station)} ${flightCat(m)}</span>`
+        : esc(station);
+      const stationStatus = m
+        ? `• ${age} min old • Nearby station, not 50R • Feed checked ${Math.max(0, Math.floor((now - data.metar.fetched) / 60))} min ago`
+        : '• Current METAR unavailable';
+
+      const windTile = `
+        <div class="tile">
+          ${windGraphicSvg(m)}
+          <h2>Wind / runway</h2>
+          <div class="value">${esc(wind)}</div>
+          <small>${esc(m ? `${station} wind on 50R runway (true)` : 'No fresh wind observation')}</small>
+          <div class="winddetails">${esc(components[0])}<br>${esc(components[1])}</div>
+        </div>
+      `;
+
+      const tempVal = m ? `${fmt(m.temp, '°')} / ${fmt(m.dewp, '°')} C` : '—';
+      const tempSub = station + (num(m?.temp) && num(m?.dewp) ? ` • Spread ${Math.round(m.temp - m.dewp)}°C` : '');
+
+      $('main').innerHTML = `
+        <h1>Pilot weather <small> / Lockhart Municipal • 532 ft • RWY 18/36</small></h1>
+        <div class="muted">${flightBadge} ${stationStatus}</div>
+
+        <div class="grid">
+          ${tile('Ceiling', ceilingVal, `${ceilingSub} • ${station}`)}
+          ${tile('Visibility', m?.visib != null ? `${m.visib} SM` : '—', `${station} • ${m?.wxString || 'No weather reported'}`)}
+          ${windTile}
+          ${tile('Temp / dew', tempVal, tempSub)}
+          ${tile('Est. density alt', fmt(da, ' ft'), `MSL estimate • 50R field 532 ft • ${station} weather`)}
+          ${tile('Altimeter', alt === null ? '—' : alt.toFixed(2), `${station} • inHg${trend(m, reports)}`)}
+        </div>
+
+        <div class="dashboard">
+          <div class="leftstack">
+            <section>
+              <h2>Next 6 hours • NWS forecast for 50R</h2>
+              ${horizontalForecast()}
+            </section>
+
+            <section class="advisory">
+              <h2>Aviation advisories · 50R / 50 NM</h2>
+              ${advisories()}
+            </section>
+
+            <div class="bottomreports">
+              <section>
+                <h2>Winds aloft • GFS / MSL</h2>
+                <div>${aloft()}</div>
+                <h2>Daylight • local time</h2>
+                <div>${solar()}</div>
+              </section>
+
+              <section class="reportbox">
+                <h2>Raw aviation reports</h2>
+                <pre>${esc(m?.rawOb || 'METAR unavailable')}</pre>
+                <pre>${esc(taf?.rawTAF || 'Valid TAF unavailable')}</pre>
+              </section>
+            </div>
+          </div>
+
+          <section class="radarpanel">
+            <h2>Regional radar • 50R</h2>
+            <div class="radartools">
+              <button onclick="radarChange(-1)">−</button>
+              <button onclick="radarChange(1)">+</button>
+              <button onclick="radarHome()">Home</button>
+              <button onclick="paused = !paused; this.textContent = paused ? 'Play' : 'Pause'">${paused ? 'Play' : 'Pause'}</button>
+            </div>
+            <div id="radarbox"><canvas width="384" height="284"></canvas></div>
+            <div id="radarstamp">Loading radar…</div>
+            <div class="legend">
+              <span style="color:#43d17c">● VFR</span>
+              <span style="color:#58aaff">● MVFR</span>
+              <span style="color:#ff5757">● IFR</span>
+              <span style="color:#ed65e9">● LIFR</span>
+              <span>● Unknown</span>
+            </div>
+            <small>IEM NEXRAD / Esri • 25/50 NM rings</small>
+          </section>
+        </div>
+      `;
+
+      if (oldBox && oldStamp) {
+        $('radarbox').replaceWith(oldBox);
+        $('radarstamp').replaceWith(oldStamp);
+      }
+
+      const rb = $('radarbox');
+      rb.onpointerdown = (e) => {
+        rb.setPointerCapture(e.pointerId);
+        rb.dataset.x = e.clientX;
+        rb.dataset.y = e.clientY;
+      };
+      rb.onpointerup = (e) => {
+        if (!rb.dataset.x) return;
+        const dx = (e.clientX - Number(rb.dataset.x)) * 384 / rb.clientWidth;
+        const dy = (e.clientY - Number(rb.dataset.y)) * 284 / rb.clientHeight;
+        delete rb.dataset.x;
+        if (Math.hypot(dx, dy) < 4) return;
+        centerLon = Math.max(-125, Math.min(-65, centerLon - dx * 360 / (256 * (2 ** zoom))));
+        centerLat = Math.max(20, Math.min(50, centerLat + dy * 360 * Math.cos(centerLat * Math.PI / 180) / (256 * (2 ** zoom))));
+        radarChange(0);
+      };
+
+      inlineRadar();
+    }
+
+    function render() {
+      if (page === 'weather') {
+        weather();
+      } else if (page === 'radar') {
+        radar();
+      } else if (page === 'club') {
+        $('main').innerHTML = `
+          <h1>Club announcements</h1>
+          <section id="notice">${esc(notice || 'Welcome to the Lockhart Flying Club')}</section>
+        `;
+      } else {
+        const file = media[idx % media.length];
+        let body = '<section>Add photos or videos to the Media folder.</section>';
+        if (file) {
+          const encoded = encodeURIComponent(file);
+          body = /\.(mp4|webm)$/i.test(file)
+            ? `<video id="media" autoplay muted playsinline src="/media/${encoded}"></video>`
+            : `<img id="media" src="/media/${encoded}">`;
+        }
+        $('main').innerHTML = `<h1>Aviation media</h1>${body}`;
+
+        const v = $('media');
+        if (v?.tagName === 'VIDEO') {
+          v.onended = () => {
+            idx++;
+            render();
+          };
+          v.onerror = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+              idx++;
+              render();
+            }, 3000);
+          };
+        }
+      }
+    }
+
+    function show(p) {
+      mode = p;
+      clearTimeout(timer);
+      page = p === 'auto' ? 'weather' : p;
+      render();
+      if (mode === 'auto') rotate();
+    }
+
+    function rotate() {
+      const delay = page === 'weather' ? 60000 : page === 'media' ? 120000 : 20000;
+      timer = setTimeout(() => {
+        if (page === 'weather') {
+          page = 'radar';
+        } else if (page === 'radar') {
+          page = 'club';
+        } else if (page === 'club' && media.length) {
+          page = 'media';
+        } else {
+          page = 'weather';
+        }
+        render();
+        rotate();
+      }, delay);
+    }
+
+    async function refresh() {
+      try {
+        data = await (await fetch('/api/weather')).json();
+        media = await (await fetch('/api/media')).json();
+        notice = await (await fetch('/api/announcements')).json();
+        if (page !== 'media' && page !== 'radar') render();
+      } catch (e) {
+        if (page === 'weather') render();
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 30000);
+    show('weather');
+  </script>
+</body>
+</html>

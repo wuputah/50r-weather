@@ -1,0 +1,3 @@
+LFC TV v1.1 — macOS
+Unzip and double-click Start LFC TV.command. Keep Terminal open and Mac awake. Browser opens on port 8771. Older LFC TV servers are stopped when identifiable; older files are retained. If blocked by macOS, use Finder Open or run the launcher with bash.
+New: NWS precipitation probability, forecast flight-category colors, density altitude source label, METAR feed check age and subtle styling. Missing values show a dash. Nearby observations and model estimates are not an official briefing. Live feeds and Mac display require verification. Automatic reboot startup is not configured. Preserve announcements and media by copying them from your previous folder if needed.
