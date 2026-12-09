@@ -27,28 +27,21 @@ function gridRows(data) {
     const th = at('probabilityOfThunder', t);
     const pop = at('probabilityOfPrecipitation', t);
     const temp = at('temperature', t);
-    const cf = num(c) ? c * 3.28084 : null;
+    const noCeiling = num(c) && c < 0;
+    const cf = num(c) && c >= 0 ? c / 0.3048 : null;
     const vs = num(v) ? v / 1609.344 : null;
     const cat = (x, limits) =>
       !num(x) ? '' : x < limits[0] ? 'lifr' : x < limits[1] ? 'ifr' : x <= limits[2] ? 'mvfr' : 'vfr';
-    const cc = num(cf)
-      ? cf < 500
-        ? 'lifr'
-        : cf < 1000
-          ? 'ifr'
-          : cf <= 3000
-            ? 'mvfr'
-            : 'vfr'
-      : null;
-    const vc = cat(vs, [1, 3, 5]);
+    const cc = noCeiling ? 'vfr' : cat(cf, [500, 1000, 3000]) || null;
+    const vc = cat(vs, [1, 3, 5]) || null;
     const rank = ['vfr', 'mvfr', 'ifr', 'lifr'];
     const fc = cc && vc ? rank[Math.max(rank.indexOf(cc), rank.indexOf(vc))] : null;
 
     return (
       `<tr>` +
       `<td>${local(t)}</td>` +
-      `<td class="${num(cf) && cf > 0 ? cat(cf, [500, 1000, 3000]) : ''}">${num(c) ? (c <= 0 ? 'None' : Math.round((c * 3.28084) / 100) * 100 + ' ft') : '—'}</td>` +
-      `<td class="${cat(vs, [1, 3, 5])}">${num(v) ? (v / 1609.344).toFixed(1) : '—'}</td>` +
+      `<td class="${cc || ''}">${noCeiling ? 'None' : num(cf) ? Math.round(cf / 100) * 100 + ' ft' : '—'}</td>` +
+      `<td class="${vc || ''}">${num(vs) ? vs.toFixed(1) : '—'}</td>` +
       `<td>${fmt(dir, '°')} ${num(w) ? Math.round(w * 0.539957) : '—'}${num(gust) ? 'G' + Math.round(gust * 0.539957) : ''}</td>` +
       `<td class="${num(pop) && pop >= 40 ? 'precip' : ''}">${fmt(pop, '%')}</td>` +
       `<td class="${num(th) && th >= 20 ? 'thunder' : ''}">${fmt(th, '%')}</td>` +

@@ -13,6 +13,9 @@ const AIRPORTS = [
   ['KGTU', 30.6788, -97.6794],
   ['KSSF', 29.337, -98.471],
   ['KSAT', 29.5337, -98.4698],
+  ['T20', 29.5291, -97.4643, 'KT20'],
+  ['3T5', 29.908, -96.95, 'K3T5'],
+  ['KGYB', 30.1693, -96.98],
 ];
 
 let getData = () => ({});
@@ -183,7 +186,7 @@ export function inlineRadar() {
         ctx.globalAlpha = 1;
         if (labels) ctx.drawImage(labels, 0, 0);
 
-        for (const [id, lat, lon] of AIRPORTS) {
+        for (const [id, lat, lon, metarId = id] of AIRPORTS) {
           const x = ((lon + 180) / 360) * world - left;
           const y = ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * world - top;
 
@@ -199,7 +202,7 @@ export function inlineRadar() {
           }
 
           const m = (fresh(getData(), 'metar', 1800) || [])
-            .filter((r) => r.icaoId === id && Date.now() / 1000 - r.obsTime < 5400)
+            .filter((r) => r.icaoId === metarId && Date.now() / 1000 - r.obsTime < 5400)
             .sort((a, b) => b.obsTime - a.obsTime)[0];
           const color =
             { VFR: '#00c853', MVFR: '#2979ff', IFR: '#ff4545', LIFR: '#e040fb' }[flightCat(m)] || '#aab5bf';

@@ -8,7 +8,7 @@ export const BURN_IN_CONFIG = {
   sweepDurationMs: 12 * 1000, // 12-second smooth color/luma sweep
   sweepIdleGraceMs: 2 * 60 * 1000, // defer auto-sweep if recently interacted
   sleepStartHour: 22, // 10:00 PM local time (America/Chicago)
-  sleepEndHour: 6, // 6:00 AM local time (America/Chicago)
+  sleepEndHour: 7, // 7:00 AM local time (America/Chicago)
   wakeSnoozeMs: 15 * 60 * 1000, // wake for 15 min if touched overnight
 };
 
