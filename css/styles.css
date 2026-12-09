@@ -1,0 +1,577 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #081725 !important;
+  color: #f4f7fa;
+  font-family: system-ui, sans-serif;
+  font-size: clamp(10px, min(1.18vw, 1.95vh), 26px);
+  min-height: 0;
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+header {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 1em;
+  padding: .25em .65em;
+  background: #10283d !important;
+  border-bottom: 1px solid #c4a46a;
+}
+
+header b {
+  font-size: 1.3em;
+  letter-spacing: .02em;
+}
+
+#clock {
+  font-weight: 700;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 1.16em;
+}
+
+small,
+.muted {
+  color: #b6cadd;
+}
+
+main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: .35em .55em;
+  min-height: 0;
+  overflow: hidden;
+}
+
+h1 {
+  font-size: 1.5em;
+  margin: 0 0 .3em;
+}
+
+h2 {
+  font-size: 1em;
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  color: #b8d3e9;
+  margin: .2em 0 .6em;
+}
+
+.grid {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 3.5fr) repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: .35em;
+  margin: .35em 0;
+  min-height: 0;
+  height: 28vh;
+}
+
+.tile,
+section {
+  background: linear-gradient(155deg, #19384c, #102638) !important;
+  border: 1px solid #426074 !important;
+  border-radius: 10px;
+  padding: .42em;
+  box-shadow: 0 2px 5px #0002;
+}
+
+.tile {
+  min-width: 0;
+}
+
+.tile h2 {
+  letter-spacing: .04em;
+  font-size: .85em;
+}
+
+.value {
+  font-size: 1.65em;
+  font-weight: 700;
+  margin: .18em 0;
+}
+
+.tile .value {
+  font-size: 1.85em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tile small {
+  overflow-wrap: anywhere;
+  font-size: .7em;
+}
+
+.wide {
+  display: grid;
+  grid-template-columns: 1.1fr .9fr 1fr;
+  gap: .65vw;
+  margin-top: .65vw;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: center;
+}
+
+td,
+th {
+  padding: .32em .15em;
+  border-bottom: 1px solid #35556e;
+}
+
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: .72em;
+  margin: .4em 0;
+}
+
+footer {
+  flex: none;
+  margin-top: auto;
+  padding: .15em .8em;
+  color: #b6cadd;
+  font-size: .65em;
+}
+
+button,
+a {
+  color: #fff;
+  background: #315675;
+  border: 0;
+  border-radius: 5px;
+  padding: .5em .8em;
+  text-decoration: none;
+  cursor: pointer;
+  font: inherit;
+}
+
+#media {
+  width: 100%;
+  height: 65vh;
+  object-fit: contain;
+}
+
+#notice {
+  white-space: pre-wrap;
+  font-size: 2em;
+}
+
+textarea {
+  width: 100%;
+  height: 40vh;
+  font: inherit;
+}
+
+#controls {
+  position: fixed;
+  top: .25em;
+  bottom: auto;
+  right: .5em;
+  z-index: 20;
+  display: flex;
+  gap: 6px;
+  background: #10283d;
+  padding: .35em;
+  border-radius: 5px;
+  font-size: 1em;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#controls:hover,
+#controls:focus-within {
+  opacity: 1;
+}
+
+body.full #controls {
+  opacity: 0;
+}
+
+body.full #controls:hover {
+  opacity: 1;
+}
+
+body.navvisible #controls {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Flight category badges */
+.flightbadge {
+  display: inline-block;
+  padding: .12em .5em;
+  border-radius: 4px;
+  font-weight: bold;
+  font-size: 1.08em;
+  background: #44515d;
+  color: white;
+}
+
+.flightbadge.vfr {
+  background: #008000;
+}
+
+.flightbadge.mvfr {
+  background: #235ba5;
+}
+
+.flightbadge.ifr {
+  background: #a52c35;
+}
+
+.flightbadge.lifr {
+  background: #8c327f;
+}
+
+/* Wind & runway tile */
+.windgraphic {
+  float: left;
+  width: 5.2em;
+  height: 5.2em;
+  margin-right: .55em;
+}
+
+.winddetails {
+  font-size: .76em;
+  line-height: 1.45;
+  margin: .3em 0;
+  clear: both;
+}
+
+.windtile {
+  display: flex;
+  flex-direction: column;
+}
+
+.windlayout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: .5em;
+  align-items: center;
+}
+
+.windleft {
+  text-align: center;
+  min-width: 0;
+}
+
+.windtile .windgraphic {
+  float: none;
+  width: 100%;
+  height: 20vh;
+  max-height: 20vh;
+  margin: 0;
+  display: block;
+}
+
+.windvalue {
+  font-size: 1.45em;
+  font-weight: 800;
+  color: #5ee3ff;
+  line-height: 1.1;
+}
+
+.windcards {
+  display: grid;
+  gap: .3em;
+  min-width: 0;
+}
+
+.windcard {
+  background: #0d2539;
+  border-radius: 5px;
+  padding: .25em .4em;
+  display: grid;
+  gap: .08em;
+  line-height: 1.1;
+}
+
+.windcard b {
+  font-size: 1.05em;
+}
+
+.windcard strong {
+  font-size: 1.38em;
+}
+
+.windcard span {
+  font-size: 1.03em;
+  font-weight: 600;
+}
+
+.windcard small {
+  font-size: .7em;
+}
+
+.headwind {
+  color: #00c853;
+}
+
+.tailwind {
+  color: #ffd740;
+}
+
+.favored {
+  color: #00c853;
+  font-size: .8em;
+  letter-spacing: .04em;
+}
+
+.windtile > small {
+  display: block;
+  margin: 0;
+}
+
+/* Main dashboard layout */
+.dashboard {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: .35em;
+}
+
+.leftstack {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  align-content: stretch;
+  gap: .35em;
+}
+
+/* Hourly forecast table */
+.forecast {
+  font-variant-numeric: tabular-nums;
+}
+
+.forecast th:first-child,
+.forecast td:first-child {
+  text-align: left;
+  color: #b8d3e9;
+  font-weight: bold;
+}
+
+.forecast th:first-child {
+  width: 23%;
+}
+
+.forecast td,
+.forecast th {
+  font-size: 1em;
+  padding: .15em .08em;
+}
+
+.forecast td {
+  white-space: normal;
+}
+
+.forecast tr:nth-child(even) {
+  background: #ffffff05;
+}
+
+.forecast tr:first-child {
+  background: #0d2539;
+}
+
+.forecast .vfr {
+  color: #00c853;
+}
+
+.forecast .mvfr {
+  color: #2979ff;
+}
+
+.forecast .ifr {
+  color: #ff4545;
+}
+
+.forecast .lifr {
+  color: #e040fb;
+}
+
+.forecast .precip {
+  color: #83c8ff;
+  font-weight: 700;
+}
+
+.forecast .thunder {
+  color: #ffd18a;
+  font-weight: 700;
+}
+
+/* Advisories bar */
+.advisory {
+  font-size: .83em;
+  padding: .4vw .65vw;
+}
+
+.advisory h2 {
+  display: inline;
+  margin-right: 1em;
+}
+
+/* Bottom reports (winds aloft, daylight, raw METAR/TAF) */
+.bottomreports {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.1fr 1fr 1.55fr;
+  gap: .35em;
+}
+
+.bottomreports section {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.bottomreports h2 {
+  margin: .35em 0;
+  font-size: .82em;
+}
+
+.bottomreports .daylight div {
+  line-height: 1.45;
+}
+
+.daylight .solarline {
+  display: flex;
+  justify-content: space-between;
+  gap: .3em;
+}
+
+.bottomreports table {
+  width: 100%;
+  font-size: .88em;
+}
+
+.bottomreports td {
+  padding: .2em .08em;
+}
+
+.reportbox h2 {
+  margin-top: .4em;
+}
+
+.reportbox pre {
+  font-size: .83em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.bottomreports pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: .88em;
+}
+
+/* Radar panel */
+.radarpanel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.radartools {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3em;
+  align-items: center;
+  margin-bottom: .3em;
+}
+
+.radartools button {
+  padding: .15em .55em;
+  border: 1px solid #55748a;
+  background: #24455e;
+  font-size: .78em;
+}
+
+.radartools a {
+  font-size: .78em;
+  padding: .15em .55em;
+}
+
+#radarbox {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  aspect-ratio: auto;
+  position: relative;
+  overflow: hidden;
+  background: #172735;
+  touch-action: none;
+  cursor: grab;
+}
+
+#radarbox canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+#radarbox iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: white;
+}
+
+#radarbox.awc {
+  touch-action: auto;
+  cursor: auto;
+}
+
+#radarbox.awc canvas {
+  display: none;
+}
+
+#radarstamp {
+  font-size: .75em;
+  margin-top: .3em;
+}
+
+.legend {
+  font-size: .76em;
+  display: flex;
+  gap: .6em;
+  flex-wrap: wrap;
+}
+
+/* Fullscreen radar view */
+body.radarfull .grid,
+body.radarfull .leftstack,
+body.radarfull main > .muted {
+  display: none;
+}
+
+body.radarfull .dashboard {
+  grid-template-columns: 1fr;
+}
+
+body.radarfull #radarbox {
+  min-height: 0;
+}
+
+.radarfull .radarpanel {
+  height: 100%;
+}
