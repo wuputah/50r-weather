@@ -108,8 +108,122 @@ section {
 }
 
 .tile small {
+  display: block;
   overflow-wrap: anywhere;
   font-size: .7em;
+  line-height: 1.3;
+}
+
+.tile small + small {
+  margin-top: .18em;
+}
+
+.cloudtile {
+  display: flex;
+  flex-direction: column;
+}
+
+.cloudlist {
+  display: flex;
+  flex-direction: column;
+  gap: .22em;
+  margin: .15em 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cloudlayer {
+  display: flex;
+  align-items: baseline;
+  gap: .35em;
+  padding: .2em .38em;
+  border-radius: 5px;
+  background: #0d253988;
+  font-size: .82em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #d6e4f0;
+}
+
+.cloudlayer.ceiling {
+  flex-direction: column;
+  align-items: stretch;
+  gap: .08em;
+  background: #0d2539;
+  border: 1px solid #c4a46a;
+  color: #fff;
+  font-weight: 700;
+}
+
+.cloudhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .35em;
+}
+
+.cloudcover {
+  min-width: 2.5em;
+  font-weight: 700;
+  color: #b8d3e9;
+}
+
+.cloudlayer.ceiling .cloudcover {
+  color: #ffdc83;
+}
+
+.cloudbase {
+  font-weight: 700;
+}
+
+.cloudlayer.ceiling .cloudbase {
+  font-size: 1.12em;
+}
+
+.cloudtag {
+  font-size: .72em;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: #ffdc83;
+}
+
+.tilestack {
+  display: flex;
+  flex-direction: column;
+  gap: .35em;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tilestack .tile {
+  flex: 1;
+  min-height: 0;
+  padding: .35em .42em;
+}
+
+.tilestack .tile h2 {
+  margin: 0 0 .2em;
+}
+
+.tilestack .tile .value {
+  margin: .08em 0;
+}
+
+.tilestack.compact-top .tile:first-child {
+  flex: none;
+}
+
+.weathertile {
+  display: flex;
+  flex-direction: column;
+}
+
+.weathertile .wxtext {
+  font-size: 1.08em;
+  font-weight: 700;
+  line-height: 1.22;
+  margin: .12em 0;
+  overflow-wrap: break-word;
 }
 
 .wide {
@@ -211,6 +325,12 @@ header:hover #controls,
 }
 
 /* Flight category badges */
+.stationlabel {
+  color: #f4f7fa;
+  font-weight: 700;
+  font-size: 1.08em;
+}
+
 .flightbadge {
   display: inline-block;
   padding: .12em .5em;
@@ -338,6 +458,11 @@ header:hover #controls,
   margin: 0;
 }
 
+.windnote {
+  line-height: 1.25;
+  padding: .05em .15em 0;
+}
+
 /* Main dashboard layout */
 .dashboard {
   flex: 1;
@@ -427,11 +552,16 @@ header:hover #controls,
   margin-right: 1em;
 }
 
-/* Bottom reports (winds aloft, daylight, raw METAR/TAF) */
+.advisory .sigmet {
+  color: #ff5555;
+  font-weight: 700;
+}
+
+/* Bottom reports (winds aloft, raw METAR/TAF) */
 .bottomreports {
   min-height: 0;
   display: grid;
-  grid-template-columns: 1.1fr 1fr 1.55fr;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 2.55fr);
   gap: .35em;
 }
 
@@ -445,14 +575,16 @@ header:hover #controls,
   font-size: .82em;
 }
 
-.bottomreports .daylight div {
-  line-height: 1.45;
+.daylight > div {
+  line-height: 1.55;
+  font-size: .92em;
 }
 
 .daylight .solarline {
   display: flex;
   justify-content: space-between;
   gap: .3em;
+  white-space: nowrap;
 }
 
 .bottomreports table {
@@ -544,6 +676,51 @@ header:hover #controls,
 
 #radarbox.awc canvas {
   display: none;
+}
+
+.radartip {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  max-width: min(24em, calc(100% - 16px));
+  padding: .4em .55em;
+  border-radius: 7px;
+  background: rgba(8, 23, 37, 0.94);
+  border: 1px solid #55748a;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  color: #f4f7fa;
+  font-size: max(11px, .72em);
+  line-height: 1.3;
+}
+
+.radartip[hidden] {
+  display: none;
+}
+
+.tiphead {
+  display: flex;
+  align-items: center;
+  gap: .45em;
+  margin-bottom: .25em;
+}
+
+.tiphead .flightbadge {
+  font-size: .85em;
+  padding: .05em .4em;
+}
+
+.tipage,
+.tipmeta {
+  color: #b6cadd;
+  font-size: .92em;
+}
+
+.tipmetar {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: .95em;
+  color: #f4f7fa;
 }
 
 #radarstamp {

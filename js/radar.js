@@ -1,4 +1,4 @@
-import { $, fresh, local, num } from './utils.js';
+import { $, esc, fresh, local, num, tzAbbr } from './utils.js';
 import { flightCat } from './weather.js';
 
 const BARB_COLOR = '#ffffff';
@@ -162,6 +162,27 @@ function drawWindBarb(ctx, x, y, m, scale) {
   ctx.restore();
 }
 
+function stationLabelPos(s, scale) {
+  const hasBarb = s.id !== '50R' && s.m && num(s.m.wspd) && s.m.wspd > 0 && num(s.m.wdir);
+  if (hasBarb) {
+    const dir = ((s.m.wdir % 360) + 360) % 360;
+    const onRight = dir >= 180;
+    return {
+      x: s.x + (onRight ? 6 : -6) * scale,
+      y: s.y - 4 * scale,
+      align: onRight ? 'left' : 'right',
+      baseline: 'alphabetic',
+    };
+  }
+  const hasCalmRing = s.id !== '50R' && s.m && s.m.wspd === 0;
+  return {
+    x: s.x + (hasCalmRing ? 8 : 6) * scale,
+    y: s.y - (hasCalmRing ? 6 : 4) * scale,
+    align: 'left',
+    baseline: 'alphabetic',
+  };
+}
+
 export const AWC_URL =
   'https://aviationweather.gov/gfa/?tab=obs&center=29.8503%2C-97.6724&zoom=8&basemap=vfrChart&autoRefresh=5';
 
@@ -181,15 +202,21 @@ const AIRPORTS = [
 
 let getData = () => ({});
 let onRender = () => {};
+let onReset = () => false;
+
+const IDLE_RESET_TIMEOUT_MS = 5 * 60 * 1000;
+const RADAR_OPACITY = 0.5;
+const DEFAULT_LAT = 29.8503;
+const DEFAULT_LON = -97.6724;
+const DEFAULT_ZOOM = 8;
 
 let awcMode = false;
-let awcSince = 0;
+let lastActivity = Date.now();
 let sectional = false;
-let opacity = 0.8;
 let chartStatus = '';
-let zoom = Number(localStorage.getItem('radarZoom')) || 8;
-let centerLat = 29.8503;
-let centerLon = -97.6724;
+let zoom = Number(localStorage.getItem('radarZoom')) || DEFAULT_ZOOM;
+let centerLat = DEFAULT_LAT;
+let centerLon = DEFAULT_LON;
 let paused = false;
 
 let inlineKey = null;
@@ -200,12 +227,12 @@ let inlineBusy = false;
 zoom = Math.max(sectional ? 8 : 6, Math.min(12, zoom));
 
 export function getRadarState() {
-  return { awcMode, opacity, paused, sectional };
+  return { awcMode, paused, sectional };
 }
 
 export function toggleAWC() {
   awcMode = !awcMode;
-  awcSince = Date.now();
+  lastActivity = Date.now();
   onRender();
 }
 
@@ -216,18 +243,14 @@ export function toggleChart() {
   onRender();
 }
 
-export function toggleOpacity() {
-  opacity = opacity === 0.5 ? 0.8 : opacity === 0.8 ? 0 : 0.5;
-  radarChange(0);
-  onRender();
-}
-
 export function togglePaused() {
   paused = !paused;
+  lastActivity = Date.now();
   return paused;
 }
 
 export function radarChange(d) {
+  lastActivity = Date.now();
   zoom = Math.max(sectional ? 8 : 6, Math.min(12, zoom + d));
   localStorage.setItem('radarZoom', zoom);
   inlineKey = null;
@@ -236,10 +259,36 @@ export function radarChange(d) {
 }
 
 export function radarHome() {
-  centerLat = 29.8503;
-  centerLon = -97.6724;
-  zoom = 8;
+  centerLat = DEFAULT_LAT;
+  centerLon = DEFAULT_LON;
+  zoom = DEFAULT_ZOOM;
   radarChange(0);
+}
+
+function resetRadarDefaults() {
+  const viewChanged =
+    sectional ||
+    zoom !== DEFAULT_ZOOM ||
+    centerLat !== DEFAULT_LAT ||
+    centerLon !== DEFAULT_LON;
+  const modeChanged = awcMode || paused;
+  if (!viewChanged && !modeChanged) {
+    onReset();
+    return;
+  }
+
+  awcMode = false;
+  paused = false;
+  sectional = false;
+  if (viewChanged) {
+    centerLat = DEFAULT_LAT;
+    centerLon = DEFAULT_LON;
+    zoom = DEFAULT_ZOOM;
+    localStorage.setItem('radarZoom', zoom);
+    inlineKey = null;
+    inlineFrames = [];
+  }
+  if (!onReset()) onRender();
 }
 
 export function inlineRadar() {
@@ -256,21 +305,14 @@ export function inlineRadar() {
     return;
   }
 
-  const requestKey = [stamp, zoom, centerLat, centerLon, data.metar?.fetched, sectional, opacity].join();
+  const requestKey = [stamp, zoom, centerLat, centerLon, data.metar?.fetched, sectional].join();
   if (inlineKey === requestKey && inlineFrames.length === 13 && (!sectional || chartStatus.startsWith('FAA'))) {
     return;
   }
 
   inlineBusy = true;
   const scale = zoom < 12 ? 2 : 1;
-  const z = zoom + (scale === 2 ? 1 : 0);
-  const W = 384 * scale;
-  const H = 284 * scale;
-  const world = 256 * 2 ** z;
-  const px = ((centerLon + 180) / 360) * world;
-  const py = ((1 - Math.asinh(Math.tan((centerLat * Math.PI) / 180)) / Math.PI) / 2) * world;
-  const left = px - W / 2;
-  const top = py - H / 2;
+  const { z, W, H, world, left, top, stations } = projectMap(zoom, centerLat, centerLon, scale);
 
   const load = (url) =>
     new Promise((resolve) => {
@@ -342,21 +384,10 @@ export function inlineRadar() {
         c.height = H;
         const ctx = c.getContext('2d');
         ctx.drawImage(base, 0, 0);
-        ctx.globalAlpha = opacity;
+        ctx.globalAlpha = RADAR_OPACITY;
         ctx.drawImage(radar, 0, 0);
         ctx.globalAlpha = 1;
         if (labels) ctx.drawImage(labels, 0, 0);
-
-        const stations = AIRPORTS.map(([id, lat, lon, metarId = id]) => {
-          const x = ((lon + 180) / 360) * world - left;
-          const y = ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * world - top;
-          const m = (fresh(getData(), 'metar', 1800) || [])
-            .filter((r) => r.icaoId === metarId && Date.now() / 1000 - r.obsTime < 5400)
-            .sort((a, b) => b.obsTime - a.obsTime)[0];
-          const color =
-            { VFR: '#00c853', MVFR: '#2979ff', IFR: '#ff4545', LIFR: '#e040fb' }[flightCat(m)] || '#aab5bf';
-          return { id, lat, x, y, m, color: id === '50R' ? '#ffdc83' : color };
-        });
 
         // 1. Range rings around 50R
         const home = stations.find((s) => s.id === '50R');
@@ -386,14 +417,20 @@ export function inlineRadar() {
         }
 
         // 4. Station labels
+        ctx.save();
         ctx.font = `bold ${11 * scale}px sans-serif`;
         ctx.strokeStyle = '#081827';
         ctx.lineWidth = 3 * scale;
+        ctx.lineJoin = 'round';
         for (const s of stations) {
+          const pos = stationLabelPos(s, scale);
+          ctx.textAlign = pos.align;
+          ctx.textBaseline = pos.baseline;
           ctx.fillStyle = s.color;
-          ctx.strokeText(s.id, s.x + 6 * scale, s.y - 4 * scale);
-          ctx.fillText(s.id, s.x + 6 * scale, s.y - 4 * scale);
+          ctx.strokeText(s.id, pos.x, pos.y);
+          ctx.fillText(s.id, pos.x, pos.y);
         }
+        ctx.restore();
 
         frames.push({ c, t });
         inlineFrames = frames.slice();
@@ -409,6 +446,117 @@ export function inlineRadar() {
   });
 }
 
+function projectMap(zoomLevel, lat, lon, scale) {
+  const z = zoomLevel + (scale === 2 ? 1 : 0);
+  const W = 384 * scale;
+  const H = 284 * scale;
+  const world = 256 * 2 ** z;
+  const px = ((lon + 180) / 360) * world;
+  const py = ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * world;
+  const left = px - W / 2;
+  const top = py - H / 2;
+  const metars = fresh(getData(), 'metar', 1800) || [];
+  const nowSec = Date.now() / 1000;
+  const stations = AIRPORTS.map(([id, sLat, sLon, metarId = id]) => {
+    const x = ((sLon + 180) / 360) * world - left;
+    const y = ((1 - Math.asinh(Math.tan((sLat * Math.PI) / 180)) / Math.PI) / 2) * world - top;
+    const m = metars
+      .filter((r) => r.icaoId === metarId && nowSec - r.obsTime < 5400)
+      .sort((a, b) => b.obsTime - a.obsTime)[0];
+    const cat = flightCat(m);
+    const color = { VFR: '#00c853', MVFR: '#2979ff', IFR: '#ff4545', LIFR: '#e040fb' }[cat] || '#aab5bf';
+    return { id, lat: sLat, x, y, m, cat, color: id === '50R' ? '#ffdc83' : color };
+  });
+  return { z, W, H, world, left, top, stations };
+}
+
+function radarBoxGeometry(rb) {
+  const rect = rb.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const mapAspect = 384 / 284;
+  const boxAspect = rect.width / rect.height;
+  const drawW = boxAspect > mapAspect ? rect.height * mapAspect : rect.width;
+  const drawH = boxAspect > mapAspect ? rect.height : rect.width / mapAspect;
+  return {
+    rect,
+    drawW,
+    drawH,
+    offsetX: (rect.width - drawW) / 2,
+    offsetY: (rect.height - drawH) / 2,
+  };
+}
+
+function findHoveredStation(rb, clientX, clientY) {
+  const geom = radarBoxGeometry(rb);
+  if (!geom) return null;
+  const { rect, drawW, drawH, offsetX, offsetY } = geom;
+  const cursorX = clientX - rect.left;
+  const cursorY = clientY - rect.top;
+  const { stations } = projectMap(zoom, centerLat, centerLon, 1);
+
+  let best = null;
+  let bestScore = Infinity;
+  for (const s of stations) {
+    const boxX = offsetX + (s.x / 384) * drawW;
+    const boxY = offsetY + (s.y / 284) * drawH;
+    const dotDist = Math.hypot(cursorX - boxX, cursorY - boxY);
+    const pos = stationLabelPos(s, 1);
+    const labelLeft = pos.align === 'right' ? offsetX + ((s.x - 42) / 384) * drawW : boxX;
+    const labelRight = pos.align === 'right' ? boxX : offsetX + ((s.x + 42) / 384) * drawW;
+    const labelY = offsetY + ((pos.y - 4) / 284) * drawH;
+    const inLabel =
+      cursorX >= labelLeft && cursorX <= labelRight && Math.abs(cursorY - labelY) <= 10;
+    const score = dotDist <= 18 ? dotDist : inLabel ? Math.abs(cursorY - labelY) + 18 : Infinity;
+    if (score < bestScore) {
+      bestScore = score;
+      best = { s, boxX, boxY, rect };
+    }
+  }
+  return best;
+}
+
+function renderStationTooltip(tip, hit) {
+  if (!hit) {
+    tip.hidden = true;
+    return;
+  }
+  const { s, boxX, boxY, rect } = hit;
+  const m = s.m;
+  if (s.id === '50R' && !m) {
+    tip.innerHTML =
+      `<div class="tiphead"><b>50R</b></div>` +
+      `<div class="tipmeta">Lockhart Municipal • No on-field METAR</div>`;
+  } else if (!m) {
+    tip.innerHTML =
+      `<div class="tiphead"><b>${esc(s.id)}</b></div>` +
+      `<div class="tipmeta">Current METAR unavailable</div>`;
+  } else {
+    const age = Math.max(0, Math.round((Date.now() / 1000 - m.obsTime) / 60));
+    const badge =
+      s.cat !== 'Unknown'
+        ? `<span class="flightbadge ${s.cat.toLowerCase()}">${esc(s.cat)}</span>`
+        : '';
+    tip.innerHTML =
+      `<div class="tiphead"><b>${esc(s.id)}</b>${badge}<span class="tipage">${age} min old</span></div>` +
+      `<pre class="tipmetar">${esc(m.rawOb || 'METAR details unavailable')}</pre>`;
+  }
+  tip.hidden = false;
+
+  const tipW = tip.offsetWidth;
+  const tipH = tip.offsetHeight;
+  const margin = 8;
+  const left =
+    boxX + 14 + tipW <= rect.width - margin
+      ? boxX + 14
+      : Math.max(margin, boxX - tipW - 14);
+  const top =
+    boxY - tipH - 10 >= margin
+      ? boxY - tipH - 10
+      : Math.min(rect.height - tipH - margin, boxY + 14);
+  tip.style.left = Math.round(left) + 'px';
+  tip.style.top = Math.round(Math.max(margin, top)) + 'px';
+}
+
 export function syncRadarBox(rb) {
   let frame = rb.querySelector('iframe');
   if (awcMode && !frame) {
@@ -418,16 +566,47 @@ export function syncRadarBox(rb) {
     rb.append(frame);
   }
   if (!awcMode && frame) frame.remove();
+
+  let tip = rb.querySelector('.radartip');
+  if (!tip) {
+    tip = document.createElement('div');
+    tip.className = 'radartip';
+    tip.hidden = true;
+    rb.append(tip);
+  }
+  if (awcMode) {
+    tip.hidden = true;
+    rb.style.cursor = '';
+  }
+
   rb.classList.toggle('awc', awcMode);
   $('radarstamp').style.display = awcMode ? 'none' : '';
 
+  rb.onpointermove = (e) => {
+    if (awcMode || rb.dataset.x) {
+      tip.hidden = true;
+      return;
+    }
+    const hit = findHoveredStation(rb, e.clientX, e.clientY);
+    rb.style.cursor = hit ? 'pointer' : '';
+    renderStationTooltip(tip, hit);
+  };
+
+  rb.onpointerleave = () => {
+    tip.hidden = true;
+    rb.style.cursor = '';
+  };
+
   rb.onpointerdown = (e) => {
+    tip.hidden = true;
+    rb.style.cursor = 'grabbing';
     rb.setPointerCapture(e.pointerId);
     rb.dataset.x = e.clientX;
     rb.dataset.y = e.clientY;
   };
 
   rb.onpointerup = (e) => {
+    rb.style.cursor = '';
     if (!rb.dataset.x) return;
     const dx = ((e.clientX - Number(rb.dataset.x)) * 384) / rb.clientWidth;
     const dy = ((e.clientY - Number(rb.dataset.y)) * 284) / rb.clientHeight;
@@ -447,6 +626,7 @@ export function syncRadarBox(rb) {
 export function initRadar(options) {
   getData = options.getData;
   onRender = options.onRender;
+  onReset = options.onReset || (() => false);
 
   setInterval(() => {
     const box = $('radarbox');
@@ -464,27 +644,31 @@ export function initRadar(options) {
       canvas.height = f.c.height;
     }
     canvas.getContext('2d').drawImage(f.c, 0, 0);
+    const latest = inlineFrames[inlineFrames.length - 1].t;
     $('radarstamp').textContent =
-      local(f.t) +
-      ' CT • frame | latest ' +
-      local(inlineFrames[inlineFrames.length - 1].t) +
-      ' CT • ' +
-      chartStatus;
+      `${local(f.t)} ${tzAbbr(f.t)} • frame | latest ${local(latest)} ${tzAbbr(latest)} • ${chartStatus}`;
   }, 700);
 
-  document.addEventListener('pointermove', () => {
-    if (awcMode) awcSince = Date.now();
+  const markActivity = () => {
+    lastActivity = Date.now();
+  };
+
+  document.addEventListener('pointermove', markActivity);
+  document.addEventListener('pointerdown', markActivity);
+  document.addEventListener('wheel', markActivity, { passive: true });
+  document.addEventListener('keydown', markActivity);
+  window.addEventListener('blur', () => {
+    setTimeout(() => {
+      if (awcMode && document.activeElement?.tagName === 'IFRAME') {
+        lastActivity = Date.now();
+      }
+    }, 0);
   });
 
   setInterval(() => {
-    if (
-      awcMode &&
-      Date.now() - awcSince > 300000 &&
-      document.activeElement?.tagName !== 'IFRAME' &&
-      !$('radarbox')?.matches(':hover')
-    ) {
-      awcMode = false;
-      onRender();
+    if (Date.now() - lastActivity >= IDLE_RESET_TIMEOUT_MS) {
+      lastActivity = Date.now();
+      resetRadarDefaults();
     }
   }, 1000);
 }

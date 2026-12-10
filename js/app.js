@@ -1,4 +1,5 @@
 import { initBurnIn } from './burnin.js';
+import { getMockWeather } from './mock.js';
 import {
   AWC_URL,
   getRadarState,
@@ -7,28 +8,36 @@ import {
   radarHome,
   syncRadarBox,
   toggleAWC,
-  toggleOpacity,
   togglePaused,
 } from './radar.js';
-import { $, esc, fmt, fresh, num, tile } from './utils.js';
+import { $, esc, fmt, fresh, num, tile, tzAbbr } from './utils.js';
 import {
   advisories,
   aloft,
-  ceilingDisplay,
+  cloudsTile,
+  condensationAltitude,
   densityAltitude,
+  FIELD_ELEV_FT,
   flightCat,
+  freezingAltitude,
   horizontalForecast,
   solar,
   trend,
+  weatherTile,
   windPanel,
 } from './weather.js';
 
+const RADAR_EXPAND_TIMEOUT_MS = 60 * 1000;
+const mockParam = new URLSearchParams(location.search).get('mock');
+
 let page = 'weather';
 let data = {};
+let radarTimer = null;
 
 function clock() {
+  const now = new Date();
   $('clock').textContent =
-    new Date().toLocaleString('en-US', {
+    now.toLocaleString('en-US', {
       timeZone: 'America/Chicago',
       weekday: 'short',
       month: 'short',
@@ -36,8 +45,8 @@ function clock() {
       hour: 'numeric',
       minute: '2-digit',
     }) +
-    ' CT • ' +
-    new Date().toISOString().slice(11, 16) +
+    ` ${tzAbbr(now)} • ` +
+    now.toISOString().slice(11, 16).replace(':', '') +
     'Z';
 }
 
@@ -66,44 +75,84 @@ function weather() {
     m?.wspd === 0
       ? 'Calm'
       : num(m?.wdir) && num(m?.wspd)
-        ? `${String(m.wdir || 360).padStart(3, '0')}° ${m.wspd} kt${num(m.wgst) ? ' G' + m.wgst : ''}`
+        ? `${String(m.wdir || 360).padStart(3, '0')}° ${m.wspd}${num(m.wgst) ? 'G' + m.wgst : ''} kt`
         : m?.wdir === 'VRB'
-          ? `VRB ${m.wspd ?? '—'} kt`
+          ? `VRB ${m.wspd ?? '—'}${num(m.wgst) ? 'G' + m.wgst : ''} kt`
           : '—';
+
+  const wxHtml = weatherTile(m);
+  const visSub = m
+    ? wxHtml
+      ? m.visib != null
+        ? ''
+        : 'Visibility unavailable'
+      : m.visib != null
+        ? 'No weather reported'
+        : 'Visibility unavailable'
+    : 'Observation unavailable';
+  const condAlt = condensationAltitude(m);
+  const freezeAlt = freezingAltitude(m);
+  const fmtEstAlt = (z) => (z <= FIELD_ELEV_FT ? 'Surface' : z.toLocaleString() + "'");
+  const tempLines = m
+    ? [
+        num(m.temp) ? Math.round((m.temp * 9) / 5 + 32) + '°F' : 'Temperature unavailable',
+        freezeAlt !== null && freezeAlt <= 18000 ? 'Est. freezing alt: ' + fmtEstAlt(freezeAlt) : '',
+      ]
+    : 'Observation unavailable';
+  const dewpLines = m
+    ? num(m.dewp)
+      ? [
+          num(m.temp) ? 'Spread ' + Math.round(m.temp - m.dewp) + '°C' : '',
+          condAlt !== null ? 'Est. cloud base: ' + fmtEstAlt(condAlt) : '',
+        ]
+      : 'Dewpoint unavailable'
+    : 'Observation unavailable';
+  const daSub = m
+    ? num(da)
+      ? 'MSL'
+      : 'Density alt unavailable'
+    : 'Observation unavailable';
+  const altSub = m
+    ? alt === null
+      ? 'Altimeter unavailable'
+      : 'inHg' + trend(m, reports)
+    : 'Observation unavailable';
 
   const tafRaw = fresh(data, 'taf', 43200);
   const taf = typeof tafRaw === 'string' ? tafRaw.trim() : '';
-  const { awcMode, opacity, paused } = getRadarState();
+  const { awcMode, paused } = getRadarState();
 
   $('main').innerHTML =
     `<div class="muted">` +
-    `${m ? `<span class="flightbadge ${flightCat(m).toLowerCase()}">${esc(station)} ${flightCat(m)}</span>` : esc(station)} ` +
+    `${m ? `<span class="stationlabel">${esc(station)} Weather</span> <span class="flightbadge ${flightCat(m).toLowerCase()}">${esc(flightCat(m))}</span>` : esc(station)} ` +
     `${
       m
         ? '• <span style="color:' +
-          (age >= 90 ? '#ff5555' : age >= 75 ? '#ffd740' : 'inherit') +
+          (age > 60 ? '#ff5555' : age > 45 ? '#ffd740' : 'inherit') +
           '">' +
           age +
-          ' min old</span> • 532 ft • RWY 18/36 • Feed checked ' +
+          ' min old</span> • Feed checked ' +
           Math.max(0, Math.floor((now - data.metar.fetched) / 60)) +
           ' min ago'
         : '• Current METAR unavailable'
     }` +
     `</div>` +
     `<div class="grid">` +
-    `${tile('Ceiling', ceilingDisplay(m)[0], ceilingDisplay(m)[1] + ' • ' + station)}` +
-    `${tile('Visibility', m?.visib != null ? m.visib + ' SM' : '—', station + ' • ' + (m?.wxString || 'No weather reported'))}` +
-    `${windPanel(m, station, wind)}` +
-    `${tile(
-      'Temp / dew',
-      m ? fmt(m.temp, '°') + ' / ' + fmt(m.dewp, '°') + 'C' : '—',
-      station +
-        (num(m?.temp) && num(m?.dewp)
-          ? ' • ' + Math.round((m.temp * 9) / 5 + 32) + '°F • Spread ' + Math.round(m.temp - m.dewp) + '°C'
-          : '')
-    )}` +
-    `${tile('Est. density alt', fmt(da, ' ft'), 'MSL • ' + station + ' weather')}` +
-    `${tile('Altimeter', alt === null ? '—' : alt.toFixed(2), station + ' • inHg' + trend(m, reports))}` +
+    `${cloudsTile(m)}` +
+    `<div class="tilestack${wxHtml ? ' compact-top' : ''}">` +
+    `${tile('Visibility', m?.visib != null ? m.visib + ' SM' : '—', visSub)}` +
+    `${wxHtml}` +
+    `</div>` +
+    `${windPanel(m, wind)}` +
+    `<div class="tilestack">` +
+    `${tile('Temp', m && num(m.temp) ? fmt(m.temp, '°C') : '—', tempLines)}` +
+    `${tile('Dewpoint', m && num(m.dewp) ? fmt(m.dewp, '°C') : '—', dewpLines)}` +
+    `</div>` +
+    `<div class="tilestack">` +
+    `${tile('Altimeter', alt === null ? '—' : alt.toFixed(2) + '"', altSub)}` +
+    `${tile('Est. density alt', fmt(da, "'"), daSub)}` +
+    `</div>` +
+    `<div class="tile daylight"><h2>Daylight</h2><div>${solar()}</div></div>` +
     `</div>` +
     `<div class="dashboard">` +
     `<div class="leftstack">` +
@@ -111,7 +160,6 @@ function weather() {
     `<section class="advisory"><h2>Aviation advisories · 50 NM</h2>${advisories(data)}</section>` +
     `<div class="bottomreports">` +
     `<section><h2>Winds aloft • GFS / MSL</h2><div>${aloft(data)}</div></section>` +
-    `<section class="daylight"><h2>Daylight • local time</h2><div>${solar()}</div></section>` +
     `<section class="reportbox">` +
     `<h2>Raw aviation reports</h2>` +
     `<pre>${esc(m?.rawOb || 'METAR unavailable')}</pre>` +
@@ -127,7 +175,7 @@ function weather() {
     `</div>` +
     `</div>` +
     `<section class="radarpanel">` +
-    `<h2>Regional radar • 50R</h2>` +
+    `<h2>Regional radar</h2>` +
     `<div class="radartools">` +
     `<button data-radar-action="toggle-awc">${awcMode ? 'Local Radar' : 'NOAA Aviation Weather'}</button>` +
     `<a target="_blank" rel="noopener" href="${AWC_URL}">Open NOAA</a>` +
@@ -136,8 +184,7 @@ function weather() {
         ? ''
         : `<button data-radar-action="zoom-out">−</button>` +
           `<button data-radar-action="zoom-in">+</button>` +
-          `<button data-radar-action="home">Home</button>` +
-          `<button data-radar-action="opacity">Opacity ${Math.round(opacity * 100)}%</button>`
+          `<button data-radar-action="home">Home</button>`
     }` +
     `<button data-radar-action="expand">${page === 'radar' ? 'Back' : 'Expand'}</button>` +
     `${awcMode ? '' : `<button data-radar-action="pause">${paused ? 'Play' : 'Pause'}</button>`}` +
@@ -171,11 +218,27 @@ function render() {
 }
 
 function show(p) {
+  if (radarTimer) {
+    clearTimeout(radarTimer);
+    radarTimer = null;
+  }
   page = p === 'radar' ? 'radar' : 'weather';
+  if (page === 'radar') {
+    radarTimer = setTimeout(() => {
+      radarTimer = null;
+      if (page === 'radar') show('weather');
+    }, RADAR_EXPAND_TIMEOUT_MS);
+  }
   render();
 }
 
 async function refresh() {
+  const mockData = mockParam ? getMockWeather(mockParam) : null;
+  if (mockData) {
+    data = mockData;
+    render();
+    return;
+  }
   try {
     const r = await fetch('/api/weather');
     if (!r.ok) throw Error('Weather request failed');
@@ -200,9 +263,6 @@ $('main').addEventListener('click', (e) => {
     case 'home':
       radarHome();
       break;
-    case 'opacity':
-      toggleOpacity();
-      break;
     case 'expand':
       show(page === 'radar' ? 'weather' : 'radar');
       break;
@@ -218,6 +278,13 @@ clock();
 initRadar({
   getData: () => data,
   onRender: render,
+  onReset: () => {
+    if (page !== 'weather') {
+      show('weather');
+      return true;
+    }
+    return false;
+  },
 });
 initBurnIn();
 

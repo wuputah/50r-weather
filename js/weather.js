@@ -1,4 +1,4 @@
-import { esc, fmt, fresh, local, num } from './utils.js';
+import { esc, fmt, fresh, local, num, tile, tzAbbr } from './utils.js';
 
 function gridRows(data) {
   const g = fresh(data, 'grid', 3600)?.properties;
@@ -30,6 +30,11 @@ function gridRows(data) {
     const noCeiling = num(c) && c < 0;
     const cf = num(c) && c >= 0 ? c / 0.3048 : null;
     const vs = num(v) ? v / 1609.344 : null;
+    const windKt = num(w) ? Math.round(w * 0.539957) : null;
+    const gustKt = num(gust) ? Math.round(gust * 0.539957) : null;
+    const showGust = windKt !== null && gustKt !== null && gustKt - windKt >= 5;
+    const windDir = num(dir) ? String(Math.round(dir) || 360).padStart(3, '0') + '°' : '—';
+    const windSpeed = windKt !== null ? `${windKt}${showGust ? 'G' + gustKt : ''}` : '—';
     const cat = (x, limits) =>
       !num(x) ? '' : x < limits[0] ? 'lifr' : x < limits[1] ? 'ifr' : x <= limits[2] ? 'mvfr' : 'vfr';
     const cc = noCeiling ? 'vfr' : cat(cf, [500, 1000, 3000]) || null;
@@ -42,7 +47,8 @@ function gridRows(data) {
       `<td>${local(t)}</td>` +
       `<td class="${cc || ''}">${noCeiling ? 'None' : num(cf) ? Math.round(cf / 100) * 100 + ' ft' : '—'}</td>` +
       `<td class="${vc || ''}">${num(vs) ? vs.toFixed(1) : '—'}</td>` +
-      `<td>${fmt(dir, '°')} ${num(w) ? Math.round(w * 0.539957) : '—'}${num(gust) ? 'G' + Math.round(gust * 0.539957) : ''}</td>` +
+      `<td>${windDir}</td>` +
+      `<td>${windSpeed}</td>` +
       `<td class="${num(pop) && pop >= 40 ? 'precip' : ''}">${fmt(pop, '%')}</td>` +
       `<td class="${num(th) && th >= 20 ? 'thunder' : ''}">${fmt(th, '%')}</td>` +
       `<td>${fmt(temp, '°C')}</td>` +
@@ -61,9 +67,12 @@ export function horizontalForecast(data) {
     Array.from(r.cells, (c) => ({ html: c.innerHTML, cls: c.className }))
   );
 
+  const baseHour = Math.ceil(Date.now() / 3600000) * 3600000;
+  const zoneLabel = [...new Set(Array.from({ length: 6 }, (_, i) => tzAbbr(baseHour + i * 3600000)))].join('/');
+
   return (
     '<table class="forecast">' +
-    ['CT', 'Ceiling AGL', 'Visibility SM', 'Wind kt (true)', 'Precip %', 'Thunder %', 'Temp °C', 'Category']
+    [zoneLabel, 'Ceiling AGL', 'Visibility SM', 'Wind dir (true)', 'Wind speed (kt)', 'Precip %', 'Thunder %', 'Temp °C', 'Category']
       .map(
         (label, j) =>
           '<tr><th>' +
@@ -77,33 +86,194 @@ export function horizontalForecast(data) {
   );
 }
 
-export function ceilingDisplay(m) {
-  if (!m) return ['—', 'Observation unavailable'];
-  const layers = (m.clouds || []).filter((x) => num(x.base)).sort((a, b) => a.base - b.base);
-  const c = layers.find((x) => ['BKN', 'OVC', 'OVX', 'VV'].includes(x.cover));
-  if (c) return [c.base.toLocaleString() + ' ft', c.cover + ' • ceiling AGL'];
+const CEILING_COVERS = ['BKN', 'OVC', 'OVX', 'VV'];
+const CLEAR_COVERS = ['CLR', 'SKC', 'NSC', 'NCD', 'CAVOK'];
+
+function parseClouds(m) {
+  if (!m) return { layers: [], ceiling: null, clear: null, status: 'Observation unavailable' };
+
+  let layers = (m.clouds || [])
+    .filter((x) => x.cover && num(x.base))
+    .map((x) => ({ cover: x.cover, base: x.base, type: x.type || '' }));
 
   const raw = (m.rawOb || '').split(/\bRMK\b/)[0];
-  const match = [...raw.matchAll(/\b(BKN|OVC|VV)(\d{3})\b/g)].sort((a, b) => +a[2] - +b[2])[0];
-  if (match) return [(+match[2] * 100).toLocaleString() + ' ft', match[1] + ' • ceiling AGL'];
+  if (!layers.length && raw) {
+    layers = [...raw.matchAll(/\b(FEW|SCT|BKN|OVC|OVX|VV)(\d{3})(CB|TCU)?\b/g)].map((match) => ({
+      cover: match[1],
+      base: +match[2] * 100,
+      type: match[3] || '',
+    }));
+  }
 
+  layers.sort((a, b) => a.base - b.base);
+  const ceiling = layers.find((x) => CEILING_COVERS.includes(x.cover)) || null;
   if (layers.length) {
-    return [layers[0].base.toLocaleString() + ' ft', layers[0].cover + ' • lowest layer, no ceiling'];
+    return { layers, ceiling, clear: null, status: ceiling ? '' : 'No ceiling' };
   }
 
-  const low = [...raw.matchAll(/\b(FEW|SCT)(\d{3})\b/g)].sort((a, b) => +a[2] - +b[2])[0];
-  if (low) {
-    return [(+low[2] * 100).toLocaleString() + ' ft', low[1] + ' • lowest layer, no ceiling'];
+  const clearCloud = (m.clouds || []).find((x) => CLEAR_COVERS.includes(x.cover))?.cover;
+  const clearRaw = raw.match(/\b(CLR|SKC|NSC|NCD|CAVOK)\b/)?.[1];
+  const clear = clearCloud || clearRaw || null;
+  if (clear) {
+    return { layers: [], ceiling: null, clear, status: 'No ceiling' };
   }
 
-  if (
-    /\b(CLR|SKC|NSC|NCD|CAVOK)\b/.test(raw) ||
-    (m.clouds || []).some((x) => ['CLR', 'SKC', 'NSC', 'NCD'].includes(x.cover))
-  ) {
-    return ['CLR', 'No reported ceiling'];
+  return { layers: [], ceiling: null, clear: null, status: 'Clouds unavailable' };
+}
+
+export function cloudsTile(m) {
+  const { layers, ceiling, clear, status } = parseClouds(m);
+  if (!layers.length) {
+    return tile('Clouds', clear || '—', status);
   }
 
-  return ['—', 'Ceiling unavailable'];
+  const rows = layers
+    .map((layer) => {
+      const isCeiling = layer === ceiling;
+      const baseText = layer.base.toLocaleString() + "' AGL" + (layer.type ? ' ' + layer.type : '');
+      if (isCeiling) {
+        return (
+          `<div class="cloudlayer ceiling">` +
+          `<div class="cloudhead">` +
+          `<span class="cloudcover">${esc(layer.cover)}</span>` +
+          `<span class="cloudtag">Ceiling</span>` +
+          `</div>` +
+          `<div class="cloudbase">${esc(baseText)}</div>` +
+          `</div>`
+        );
+      }
+      return (
+        `<div class="cloudlayer">` +
+        `<span class="cloudcover">${esc(layer.cover)}</span>` +
+        `<span class="cloudbase">${esc(baseText)}</span>` +
+        `</div>`
+      );
+    })
+    .join('');
+
+  return (
+    `<div class="tile cloudtile">` +
+    `<h2>Clouds</h2>` +
+    `<div class="cloudlist">${rows}</div>` +
+    `${ceiling ? '' : '<small>No ceiling</small>'}` +
+    `</div>`
+  );
+}
+
+const WX_DESC = {
+  MI: 'shallow',
+  PR: 'partial',
+  BC: 'patches of',
+  DR: 'low drifting',
+  BL: 'blowing',
+  FZ: 'freezing',
+};
+
+const WX_PHENOM = {
+  DZ: 'drizzle',
+  RA: 'rain',
+  SN: 'snow',
+  SG: 'snow grains',
+  IC: 'ice crystals',
+  PL: 'ice pellets',
+  GR: 'hail',
+  GS: 'small hail',
+  UP: 'unknown precipitation',
+  BR: 'mist',
+  FG: 'fog',
+  FU: 'smoke',
+  VA: 'volcanic ash',
+  DU: 'dust',
+  SA: 'sand',
+  HZ: 'haze',
+  PY: 'spray',
+  PO: 'dust whirls',
+  SQ: 'squalls',
+  FC: 'funnel cloud',
+  SS: 'sandstorm',
+  DS: 'duststorm',
+};
+
+function decodeWxToken(token) {
+  let rest = token.trim().toUpperCase();
+  if (!rest || rest === 'NSW') return '';
+  if (rest === '+FC') return 'tornado / waterspout';
+
+  let intensity = '';
+  let vicinity = false;
+  if (rest.startsWith('VC')) {
+    vicinity = true;
+    rest = rest.slice(2);
+  } else if (rest.startsWith('-')) {
+    intensity = 'light';
+    rest = rest.slice(1);
+  } else if (rest.startsWith('+')) {
+    intensity = 'heavy';
+    rest = rest.slice(1);
+  }
+
+  let hasTS = false;
+  let hasSH = false;
+  const descriptors = [];
+  while (rest.length >= 2) {
+    const code = rest.slice(0, 2);
+    if (code === 'TS') hasTS = true;
+    else if (code === 'SH') hasSH = true;
+    else if (WX_DESC[code]) descriptors.push(WX_DESC[code]);
+    else break;
+    rest = rest.slice(2);
+  }
+
+  const phenoms = [];
+  while (rest.length >= 2) {
+    const code = rest.slice(0, 2);
+    if (!WX_PHENOM[code]) return token;
+    phenoms.push(WX_PHENOM[code]);
+    rest = rest.slice(2);
+  }
+  if (rest.length) return token;
+
+  const precip = phenoms.join(' and ');
+  const parts = [];
+  if (hasTS) {
+    parts.push('thunderstorm');
+    if (precip) {
+      const noun = [intensity, ...descriptors, precip].filter(Boolean).join(' ');
+      parts.push('with ' + noun + (hasSH ? ' showers' : ''));
+    } else if (intensity) {
+      parts.unshift(intensity);
+    }
+  } else if (hasSH) {
+    parts.push([intensity, ...descriptors, precip, 'showers'].filter(Boolean).join(' '));
+  } else {
+    if (!phenoms.length && !descriptors.length) return token;
+    parts.push([intensity, ...descriptors, precip].filter(Boolean).join(' '));
+  }
+
+  let text = parts.join(' ');
+  if (vicinity) text += ' in vicinity';
+  return text;
+}
+
+export function decodeWeather(wx) {
+  if (!wx || typeof wx !== 'string') return '';
+  const items = wx.trim().split(/\s+/).map(decodeWxToken).filter(Boolean);
+  if (!items.length) return '';
+  const text = items.join(', ');
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+export function weatherTile(m) {
+  const wx = typeof m?.wxString === 'string' ? m.wxString.trim() : '';
+  if (!wx || wx.toUpperCase() === 'NSW') return '';
+  const desc = decodeWeather(wx);
+  return (
+    `<div class="tile weathertile">` +
+    `<h2>Weather</h2>` +
+    `<div class="wxtext">${esc(desc || wx)}</div>` +
+    `${desc && desc.toLowerCase() !== wx.toLowerCase() ? `<small>${esc(wx)}</small>` : ''}` +
+    `</div>`
+  );
 }
 
 export function aloft(data) {
@@ -164,17 +334,8 @@ export function flightCat(m) {
   if (['VFR', 'MVFR', 'IFR', 'LIFR'].includes(m.fltCat)) return m.fltCat;
 
   const v = typeof m.visib === 'string' ? parseFloat(m.visib) : m.visib;
-  const c = (m.clouds || [])
-    .filter((x) => ['BKN', 'OVC', 'VV', 'OVX'].includes(x.cover) && num(x.base))
-    .map((x) => x.base);
-  const cd = ceilingDisplay(m);
-  const base = c.length
-    ? Math.min(...c)
-    : cd[1].includes('no ceiling') || cd[0] === 'CLR'
-      ? Infinity
-      : cd[1].includes('ceiling AGL')
-        ? parseFloat(cd[0].replace(/,/g, ''))
-        : null;
+  const { ceiling, clear, layers } = parseClouds(m);
+  const base = ceiling ? ceiling.base : clear || layers.length ? Infinity : null;
 
   if (!num(v) || base === null) return 'Unknown';
   return v < 1 || base < 500
@@ -261,6 +422,7 @@ export function solar() {
 
 export function advisories(data) {
   const out = [];
+  const seen = new Set();
   const unknown = [];
   const now = Date.now() / 1000;
   const epoch = (x) => (typeof x === 'number' ? x : Date.parse(x) / 1000);
@@ -338,20 +500,28 @@ export function advisories(data) {
         .filter((x) => typeof x === 'string')
         .join(' ');
       const level = [r.base ?? r.minFt, r.top ?? r.maxFt].filter((x) => x != null).join('–');
-      out.push(
-        (k === 'airmet' ? 'G-AIRMET' : 'SIGMET') +
-          ' · ' +
-          (label.replace(/\bICE MOD\b/i, 'Moderate icing').replace(/\bTURB MOD\b/i, 'Moderate turbulence') ||
-            'Advisory') +
-          (level ? ' · Levels ' + level : '') +
-          ' · ' +
-          local(start * 1000) +
-          ' CT'
-      );
+      const kind = k === 'airmet' ? 'G-AIRMET' : 'SIGMET';
+      const detail =
+        (label.replace(/\bICE MOD\b/i, 'Moderate icing').replace(/\bTURB MOD\b/i, 'Moderate turbulence') ||
+          'Advisory') +
+        (level ? ' · Levels ' + level : '') +
+        ' · ' +
+        local(start * 1000) +
+        ' ' +
+        tzAbbr(start * 1000);
+      const key = `${kind} · ${detail}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(
+          (kind === 'SIGMET' ? '<span class="sigmet">SIGMET</span>' : esc(kind)) +
+            ' · ' +
+            esc(detail)
+        );
+      }
     }
   }
 
-  const msg = [...new Set(out)].map(esc).join(' • ');
+  const msg = out.join(' • ');
   return (
     `<span style="color:${out.length || unknown.length ? '#f0c675' : '#76ce91'}">${msg}` +
     (unknown.length
@@ -366,11 +536,13 @@ export function advisories(data) {
   );
 }
 
+export const FIELD_ELEV_FT = 532;
+
 export function densityAltitude(m) {
   if (!num(m?.altim) || !num(m?.temp) || m.altim < 850 || m.altim > 1100 || m.temp < -80 || m.temp > 60) {
     return null;
   }
-  const pressureAlt = 532 + 145442.16 * (1 - Math.pow(m.altim / 1013.25, 0.190263));
+  const pressureAlt = FIELD_ELEV_FT + 145442.16 * (1 - Math.pow(m.altim / 1013.25, 0.190263));
   const stationPress = 1013.25 * Math.pow(1 - pressureAlt / 145442.16, 5.25588);
   let vaporPress = 0;
   if (num(m.dewp) && m.dewp >= -80 && m.dewp <= 60) {
@@ -382,11 +554,30 @@ export function densityAltitude(m) {
   return Math.round(densityAlt);
 }
 
+/** Estimate lifted condensation altitude (ft MSL) from temp/dewpoint spread at 2.5°C/1,000 ft. */
+export function condensationAltitude(m) {
+  if (!num(m?.temp) || !num(m?.dewp) || m.temp < -80 || m.temp > 60 || m.dewp < -80 || m.dewp > 60) {
+    return null;
+  }
+  const spread = Math.max(0, m.temp - m.dewp);
+  if (spread === 0) return FIELD_ELEV_FT;
+  return Math.round((FIELD_ELEV_FT + (spread / 2.5) * 1000) / 100) * 100;
+}
+
+/** Estimate freezing altitude (ft MSL) from surface temperature at 2°C/1,000 ft. */
+export function freezingAltitude(m) {
+  if (!num(m?.temp) || m.temp < -80 || m.temp > 60) {
+    return null;
+  }
+  if (m.temp <= 0) return FIELD_ELEV_FT;
+  return Math.round((FIELD_ELEV_FT + (m.temp / 2) * 1000) / 100) * 100;
+}
+
 export function windColor(n) {
   return !num(n) ? '#aab5bf' : n <= 10 ? '#00c853' : n < 20 ? '#ffd740' : '#ff4545';
 }
 
-export function windPanel(m, station, wind) {
+export function windPanel(m, wind) {
   const wc = windColor(num(m?.wspd) ? Math.max(m.wspd, m.wgst || 0) : null);
   const arrow =
     num(m?.wdir) && m.wspd > 0
@@ -406,13 +597,19 @@ export function windPanel(m, station, wind) {
     `<g transform="rotate(2 60 60)"><rect x="50" y="23" width="20" height="74" rx="2" fill="#64798a" stroke="#b6cadd"/><path d="M60 40V80" stroke="white" stroke-dasharray="5 5"/><g fill="white" font-size="12" font-weight="bold" text-anchor="middle"><text x="60" y="35">18</text><text x="60" y="93">36</text></g></g>` +
     `${arrow}</svg>`;
 
+  const calm = m?.wspd === 0;
+  const vrb = !calm && m?.wdir === 'VRB';
+
   const cards = [182, 2]
     .map((h, i) => {
-      const label = `RWY ${i ? 36 : 18}`;
-      const valid = num(m?.wdir) && num(m?.wspd);
-      if (m?.wspd === 0) return `<div class="windcard"><b>${label}</b><strong>CALM</strong></div>`;
-      if (!valid) {
-        return `<div class="windcard"><b>${label}</b><strong>${m?.wdir === 'VRB' ? 'VARIABLE' : 'UNAVAILABLE'}</strong></div>`;
+      const rwy = i ? 36 : 18;
+      const label = `RWY ${rwy}`;
+      if (calm || vrb) {
+        const pref = rwy === 18 ? ' · <span class="favored">PREFERRED</span>' : '';
+        return `<div class="windcard"><b>${label}${pref}</b><strong>${calm ? 'CALM' : 'VARIABLE'}</strong></div>`;
+      }
+      if (!num(m?.wdir) || !num(m?.wspd)) {
+        return `<div class="windcard"><b>${label}</b><strong>UNAVAILABLE</strong></div>`;
       }
       const a = ((m.wdir - h) * Math.PI) / 180;
       const hc = Math.cos(a);
@@ -438,9 +635,9 @@ export function windPanel(m, station, wind) {
     `<h2>Wind</h2>` +
     `<div class="windlayout">` +
     `<div class="windleft">${compass}<div class="windvalue" style="color:${wc}">${esc(wind)}</div></div>` +
-    `<div class="windcards">${cards}</div>` +
+    `<div class="windcards">${cards}${calm || vrb ? '<small class="windnote">18 is preferred in calm winds.<br>Check for traffic in the pattern.</small>' : ''}</div>` +
     `</div>` +
-    `<small>${m ? esc(station) + ' reported wind · 50R runway (true)' : 'No fresh wind observation'}</small>` +
+    `${m ? '' : '<small>No fresh wind observation</small>'}` +
     `</div>`
   );
 }
