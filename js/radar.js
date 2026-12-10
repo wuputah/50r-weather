@@ -1,5 +1,166 @@
-import { $, fresh, local } from './utils.js';
+import { $, fresh, local, num } from './utils.js';
 import { flightCat } from './weather.js';
+
+const BARB_COLOR = '#ffffff';
+const GUST_COLOR = '#ff4545';
+const BARB_OUTLINE = '#081827';
+
+function buildBarbFeathers(wspd, wgst) {
+  const sRounded = Math.round(wspd / 5) * 5;
+  const gRounded = num(wgst) && wgst > wspd ? Math.round(wgst / 5) * 5 : sRounded;
+
+  const sFifties = Math.floor(sRounded / 50);
+  const sTens = Math.floor((sRounded % 50) / 10);
+  const sFives = Math.floor((sRounded % 10) / 5);
+
+  const gFifties = Math.floor(gRounded / 50);
+  const gTens = Math.floor((gRounded % 50) / 10);
+  const gFives = Math.floor((gRounded % 10) / 5);
+
+  const feathers = [];
+  if (gRounded <= sRounded) {
+    for (let i = 0; i < sFifties; i++) feathers.push({ type: 'pennant', color: BARB_COLOR });
+    for (let i = 0; i < sTens; i++) feathers.push({ type: 'full', color: BARB_COLOR });
+    if (sFives) feathers.push({ type: 'half', color: BARB_COLOR });
+  } else if (gFifties === sFifties) {
+    for (let i = 0; i < sFifties; i++) feathers.push({ type: 'pennant', color: BARB_COLOR });
+    for (let i = 0; i < sTens; i++) feathers.push({ type: 'full', color: BARB_COLOR });
+    if (sFives && !gFives) {
+      feathers.push({ type: 'split', color: GUST_COLOR });
+      for (let i = 0; i < gTens - sTens - 1; i++) feathers.push({ type: 'full', color: GUST_COLOR });
+    } else {
+      for (let i = 0; i < gTens - sTens; i++) feathers.push({ type: 'full', color: GUST_COLOR });
+      if (sFives) feathers.push({ type: 'half', color: BARB_COLOR });
+      else if (gFives) feathers.push({ type: 'half', color: GUST_COLOR });
+    }
+  } else {
+    for (let i = 0; i < sFifties; i++) feathers.push({ type: 'pennant', color: BARB_COLOR });
+    for (let i = 0; i < gFifties - sFifties; i++) feathers.push({ type: 'pennant', color: GUST_COLOR });
+    for (let i = 0; i < gTens; i++) feathers.push({ type: 'full', color: GUST_COLOR });
+    if (gFives) feathers.push({ type: 'half', color: GUST_COLOR });
+  }
+
+  return { feathers, insetSingleHalf: Math.max(sRounded, gRounded) === 5 };
+}
+
+function drawWindBarb(ctx, x, y, m, scale) {
+  if (!m || !num(m.wspd)) return;
+
+  const dotR = 5.5 * scale;
+
+  // Calm winds: concentric white ring around station dot
+  if (m.wspd === 0) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, dotR + 3.5 * scale, 0, Math.PI * 2);
+    ctx.strokeStyle = BARB_OUTLINE;
+    ctx.lineWidth = 3.6 * scale;
+    ctx.stroke();
+    ctx.strokeStyle = BARB_COLOR;
+    ctx.lineWidth = 1.6 * scale;
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // Variable or missing direction: no directional barb
+  if (!num(m.wdir)) return;
+
+  const { feathers, insetSingleHalf } = buildBarbFeathers(m.wspd, m.wgst);
+  const barbLen = 10 * scale;
+  const halfLen = 5.5 * scale;
+  const slant = 3.5 * scale;
+  const step = 4.2 * scale;
+  const pennantBase = 5.5 * scale;
+
+  let slotHeight = insetSingleHalf ? step : 0;
+  for (const f of feathers) {
+    slotHeight += f.type === 'pennant' ? pennantBase + step * 0.45 : step;
+  }
+  const staffLen = Math.max(28 * scale, dotR + slotHeight + 6 * scale);
+
+  const traceFeather = (pos, f, halfOnly = false) => {
+    if (f.type === 'pennant') {
+      ctx.beginPath();
+      ctx.moveTo(0, pos);
+      ctx.lineTo(barbLen, pos - slant * 0.4);
+      ctx.lineTo(0, pos + pennantBase);
+      ctx.closePath();
+      return;
+    }
+    const len = f.type === 'half' || halfOnly ? halfLen : barbLen;
+    const dy = slant * (len / barbLen);
+    ctx.beginPath();
+    ctx.moveTo(0, pos);
+    ctx.lineTo(len, pos - dy);
+  };
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate((m.wdir * Math.PI) / 180);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Pass 1: dark outline for staff and all feathers
+  ctx.strokeStyle = BARB_OUTLINE;
+  ctx.fillStyle = BARB_OUTLINE;
+  ctx.lineWidth = 4.2 * scale;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, -staffLen);
+  ctx.stroke();
+
+  let pos = -staffLen + (insetSingleHalf ? step : 0);
+  for (const f of feathers) {
+    traceFeather(pos, f);
+    if (f.type === 'pennant') {
+      ctx.fill();
+      ctx.stroke();
+      pos += pennantBase + step * 0.45;
+    } else {
+      ctx.stroke();
+      pos += step;
+    }
+  }
+
+  // Pass 2: foreground white staff + white/red feathers
+  ctx.lineWidth = 1.9 * scale;
+  ctx.strokeStyle = BARB_COLOR;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, -staffLen);
+  ctx.stroke();
+
+  pos = -staffLen + (insetSingleHalf ? step : 0);
+  for (const f of feathers) {
+    if (f.type === 'pennant') {
+      traceFeather(pos, f);
+      ctx.fillStyle = f.color;
+      ctx.strokeStyle = f.color;
+      ctx.lineWidth = 1.2 * scale;
+      ctx.fill();
+      ctx.stroke();
+      ctx.lineWidth = 1.9 * scale;
+      pos += pennantBase + step * 0.45;
+    } else if (f.type === 'split') {
+      // Full barb: red outer half + white inner half
+      traceFeather(pos, f, false);
+      ctx.strokeStyle = GUST_COLOR;
+      ctx.stroke();
+      traceFeather(pos, f, true);
+      ctx.strokeStyle = BARB_COLOR;
+      ctx.stroke();
+      pos += step;
+    } else {
+      traceFeather(pos, f);
+      ctx.strokeStyle = f.color;
+      ctx.stroke();
+      pos += step;
+    }
+  }
+
+  ctx.restore();
+}
 
 export const AWC_URL =
   'https://aviationweather.gov/gfa/?tab=obs&center=29.8503%2C-97.6724&zoom=8&basemap=vfrChart&autoRefresh=5';
@@ -186,35 +347,52 @@ export function inlineRadar() {
         ctx.globalAlpha = 1;
         if (labels) ctx.drawImage(labels, 0, 0);
 
-        for (const [id, lat, lon, metarId = id] of AIRPORTS) {
+        const stations = AIRPORTS.map(([id, lat, lon, metarId = id]) => {
           const x = ((lon + 180) / 360) * world - left;
           const y = ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * world - top;
-
-          if (id === '50R') {
-            ctx.strokeStyle = '#b6cadd88';
-            ctx.setLineDash([4 * scale, 4 * scale]);
-            for (const nm of [25, 50]) {
-              ctx.beginPath();
-              ctx.arc(x, y, (nm * world) / (21600 * Math.cos((lat * Math.PI) / 180)), 0, Math.PI * 2);
-              ctx.stroke();
-            }
-            ctx.setLineDash([]);
-          }
-
           const m = (fresh(getData(), 'metar', 1800) || [])
             .filter((r) => r.icaoId === metarId && Date.now() / 1000 - r.obsTime < 5400)
             .sort((a, b) => b.obsTime - a.obsTime)[0];
           const color =
             { VFR: '#00c853', MVFR: '#2979ff', IFR: '#ff4545', LIFR: '#e040fb' }[flightCat(m)] || '#aab5bf';
-          ctx.fillStyle = id === '50R' ? '#ffdc83' : color;
+          return { id, lat, x, y, m, color: id === '50R' ? '#ffdc83' : color };
+        });
+
+        // 1. Range rings around 50R
+        const home = stations.find((s) => s.id === '50R');
+        if (home) {
+          ctx.strokeStyle = '#b6cadd88';
+          ctx.lineWidth = scale;
+          ctx.setLineDash([4 * scale, 4 * scale]);
+          for (const nm of [25, 50]) {
+            ctx.beginPath();
+            ctx.arc(home.x, home.y, (nm * world) / (21600 * Math.cos((home.lat * Math.PI) / 180)), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+        }
+
+        // 2. Wind barbs (skip 50R — no on-field METAR)
+        for (const s of stations) {
+          if (s.id !== '50R') drawWindBarb(ctx, s.x, s.y, s.m, scale);
+        }
+
+        // 3. Station dots
+        for (const s of stations) {
+          ctx.fillStyle = s.color;
           ctx.beginPath();
-          ctx.arc(x, y, 5.5 * scale, 0, Math.PI * 2);
+          ctx.arc(s.x, s.y, 5.5 * scale, 0, Math.PI * 2);
           ctx.fill();
-          ctx.font = `bold ${11 * scale}px sans-serif`;
-          ctx.strokeStyle = '#081827';
-          ctx.lineWidth = 3 * scale;
-          ctx.strokeText(id, x + 6 * scale, y - 4 * scale);
-          ctx.fillText(id, x + 6 * scale, y - 4 * scale);
+        }
+
+        // 4. Station labels
+        ctx.font = `bold ${11 * scale}px sans-serif`;
+        ctx.strokeStyle = '#081827';
+        ctx.lineWidth = 3 * scale;
+        for (const s of stations) {
+          ctx.fillStyle = s.color;
+          ctx.strokeText(s.id, s.x + 6 * scale, s.y - 4 * scale);
+          ctx.fillText(s.id, s.x + 6 * scale, s.y - 4 * scale);
         }
 
         frames.push({ c, t });

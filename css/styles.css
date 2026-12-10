@@ -176,37 +176,38 @@ textarea {
 }
 
 #controls {
-  position: fixed;
-  top: .25em;
-  bottom: auto;
-  right: .5em;
-  z-index: 20;
   display: flex;
+  align-items: center;
+  flex-shrink: 0;
   gap: 6px;
-  background: #10283d;
-  padding: .35em;
-  border-radius: 5px;
-  font-size: 1em;
+  margin-left: auto;
   opacity: 0;
   pointer-events: none;
+  transition: opacity .2s ease;
 }
 
-#controls:hover,
-#controls:focus-within {
-  opacity: 1;
-}
-
-body.full #controls {
-  opacity: 0;
-}
-
-body.full #controls:hover {
-  opacity: 1;
-}
-
-body.navvisible #controls {
+header:hover #controls,
+#controls:hover {
   opacity: 1;
   pointer-events: auto;
+}
+
+#controls:has(:focus-visible) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#controls button {
+  padding: .22em .6em;
+  border: 1px solid #55748a;
+  background: #24455e;
+  font-size: max(11px, .78em);
+  white-space: nowrap;
+}
+
+#controls button:hover,
+#controls button:focus-visible {
+  background: #315675;
 }
 
 /* Flight category badges */

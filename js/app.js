@@ -84,7 +84,7 @@ function weather() {
           (age >= 90 ? '#ff5555' : age >= 75 ? '#ffd740' : 'inherit') +
           '">' +
           age +
-          ' min old</span> • Nearby station, not 50R • 532 ft • RWY 18/36 • Feed checked ' +
+          ' min old</span> • 532 ft • RWY 18/36 • Feed checked ' +
           Math.max(0, Math.floor((now - data.metar.fetched) / 60)) +
           ' min ago'
         : '• Current METAR unavailable'
@@ -102,13 +102,13 @@ function weather() {
           ? ' • ' + Math.round((m.temp * 9) / 5 + 32) + '°F • Spread ' + Math.round(m.temp - m.dewp) + '°C'
           : '')
     )}` +
-    `${tile('Est. density alt', fmt(da, ' ft'), 'MSL estimate • 50R field 532 ft • ' + station + ' weather')}` +
+    `${tile('Est. density alt', fmt(da, ' ft'), 'MSL • ' + station + ' weather')}` +
     `${tile('Altimeter', alt === null ? '—' : alt.toFixed(2), station + ' • inHg' + trend(m, reports))}` +
     `</div>` +
     `<div class="dashboard">` +
     `<div class="leftstack">` +
-    `<section><h2>Next 6 hours • NWS forecast for 50R</h2>${horizontalForecast(data)}</section>` +
-    `<section class="advisory"><h2>Aviation advisories · 50R / 50 NM</h2>${advisories(data)}</section>` +
+    `<section><h2>Next 6 hours • NWS forecast</h2>${horizontalForecast(data)}</section>` +
+    `<section class="advisory"><h2>Aviation advisories · 50 NM</h2>${advisories(data)}</section>` +
     `<div class="bottomreports">` +
     `<section><h2>Winds aloft • GFS / MSL</h2><div>${aloft(data)}</div></section>` +
     `<section class="daylight"><h2>Daylight • local time</h2><div>${solar()}</div></section>` +
@@ -150,6 +150,8 @@ function weather() {
     `<span style="color:#ff4545">● IFR</span>` +
     `<span style="color:#e040fb">● LIFR</span>` +
     `<span>● Unknown</span>` +
+    `<span style="color:#ffffff">━ Wind</span>` +
+    `<span style="color:#ff4545">━ Gust</span>` +
     `</div>` +
     `<small>${awcMode ? 'NOAA Aviation Weather Center · native map' : 'IEM NEXRAD / Esri • 25/50 NM rings'}</small>` +
     `</section>` +

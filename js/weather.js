@@ -435,7 +435,7 @@ export function windPanel(m, station, wind) {
 
   return (
     `<div class="tile windtile">` +
-    `<h2>Wind / runway 18–36</h2>` +
+    `<h2>Wind</h2>` +
     `<div class="windlayout">` +
     `<div class="windleft">${compass}<div class="windvalue" style="color:${wc}">${esc(wind)}</div></div>` +
     `<div class="windcards">${cards}</div>` +

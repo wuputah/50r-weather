@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LFC TV v1.9</title>
+  <title>LFC TV</title>
   <link rel="stylesheet" href="css/styles.css">
   <link rel="stylesheet" href="css/burnin.css">
 </head>
@@ -11,14 +11,14 @@
   <div id="stage">
     <header>
       <b>50R · LOCKHART MUNICIPAL</b>
+      <div id="controls">
+        <button id="sweepBtn" title="Run LCD screen refresh sweep (Shift+R)">Screen Refresh</button>
+        <button id="sleepBtn" title="Blank display until clicked or key pressed">Sleep Screen</button>
+      </div>
       <span id="clock"></span>
     </header>
     <main id="main"></main>
-    <footer>50R • Nearby observations and model forecasts are informational only. Obtain an official weather briefing before flight.</footer>
-  </div>
-  <div id="controls">
-    <button id="sweepBtn" title="Run LCD screen refresh sweep (Shift+R)">Screen Refresh</button>
-    <button id="sleepBtn" title="Blank display until clicked or key pressed">Sleep Screen</button>
+    <footer>Nearby observations and model forecasts are informational only. Obtain an official weather briefing before flight.</footer>
   </div>
   <div id="burnin-sweep" aria-hidden="true"></div>
   <div id="burnin-sleep" aria-hidden="true"></div>

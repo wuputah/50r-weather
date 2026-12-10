@@ -12,10 +12,6 @@ body {
   will-change: transform;
 }
 
-#controls {
-  z-index: 9000;
-}
-
 #burnin-sweep {
   position: fixed;
   inset: 0;
