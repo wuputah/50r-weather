@@ -1,0 +1,790 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 6px;
+  background: #081725 !important;
+  color: #f4f7fa;
+  font-family: system-ui, sans-serif;
+  font-size: clamp(10px, min(1.18vw, 1.95vh), 26px);
+  min-height: 0;
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+#stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  transform: translate(var(--shift-x, 0px), var(--shift-y, 0px));
+  transition: transform 2.5s ease-in-out;
+  will-change: transform;
+}
+
+header {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 1em;
+  padding: .25em .65em;
+  background: #10283d !important;
+  border-bottom: 1px solid #c4a46a;
+}
+
+header b {
+  font-size: 1.3em;
+  letter-spacing: .02em;
+}
+
+#clock {
+  font-weight: 700;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 1.16em;
+}
+
+small,
+.muted {
+  color: #b6cadd;
+}
+
+main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: .35em .55em;
+  min-height: 0;
+  overflow: hidden;
+}
+
+h1 {
+  font-size: 1.5em;
+  margin: 0 0 .3em;
+}
+
+h2 {
+  font-size: 1em;
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  color: #b8d3e9;
+  margin: 0 0 .4em;
+}
+
+.grid {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 3.5fr) repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: .35em;
+  margin: .35em 0;
+  min-height: 0;
+  height: 28vh;
+}
+
+.tile,
+section {
+  background: linear-gradient(155deg, #19384c, #102638) !important;
+  border: 1px solid #426074 !important;
+  border-radius: 10px;
+  padding: .42em;
+  box-shadow: 0 2px 5px #0002;
+}
+
+.tile {
+  min-width: 0;
+}
+
+.tile h2 {
+  letter-spacing: .04em;
+  font-size: .85em;
+  margin: 0 0 .35em;
+}
+
+.value {
+  font-size: 1.65em;
+  font-weight: 700;
+  margin: .18em 0;
+}
+
+.tile .value {
+  font-size: 1.85em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin: .1em 0;
+}
+
+.tile small {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: .7em;
+  line-height: 1.3;
+}
+
+.tile small + small {
+  margin-top: .15em;
+}
+
+.cloudtile {
+  display: flex;
+  flex-direction: column;
+}
+
+.cloudlist {
+  display: flex;
+  flex-direction: column;
+  gap: .22em;
+  margin: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cloudlayer {
+  display: flex;
+  align-items: baseline;
+  gap: .35em;
+  padding: .2em .38em;
+  border-radius: 5px;
+  background: #0d253988;
+  font-size: .82em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #d6e4f0;
+}
+
+.cloudlayer.ceiling {
+  flex-direction: column;
+  align-items: stretch;
+  gap: .08em;
+  background: #0d2539;
+  border: 1px solid #c4a46a;
+  color: #fff;
+  font-weight: 700;
+}
+
+.cloudhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .35em;
+}
+
+.cloudcover {
+  min-width: 2.5em;
+  font-weight: 700;
+  color: #b8d3e9;
+}
+
+.cloudlayer.ceiling .cloudcover {
+  color: #ffdc83;
+}
+
+.cloudbase {
+  font-weight: 700;
+}
+
+.cloudlayer.ceiling .cloudbase {
+  font-size: 1.12em;
+}
+
+.cloudtag {
+  font-size: .72em;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: #ffdc83;
+}
+
+.tilestack {
+  display: flex;
+  flex-direction: column;
+  gap: .35em;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tilestack .tile {
+  flex: 1;
+  min-height: 0;
+}
+
+.tilestack.compact-top .tile:first-child {
+  flex: none;
+}
+
+.weathertile {
+  display: flex;
+  flex-direction: column;
+}
+
+.weathertile .wxtext {
+  font-size: 1.08em;
+  font-weight: 700;
+  line-height: 1.22;
+  margin: .12em 0;
+  overflow-wrap: break-word;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: center;
+}
+
+td,
+th {
+  padding: .32em .15em;
+  border-bottom: 1px solid #35556e;
+}
+
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: .72em;
+  margin: .4em 0;
+}
+
+footer {
+  flex: none;
+  margin-top: auto;
+  padding: .15em .8em;
+  color: #b6cadd;
+  font-size: .65em;
+}
+
+button,
+a {
+  color: #fff;
+  background: #315675;
+  border: 0;
+  border-radius: 5px;
+  padding: .5em .8em;
+  text-decoration: none;
+  cursor: pointer;
+  font: inherit;
+}
+
+#controls {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  margin-left: auto;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s ease;
+}
+
+header:hover #controls,
+#controls:hover {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#controls:has(:focus-visible) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#controls button {
+  padding: .22em .6em;
+  border: 1px solid #55748a;
+  background: #24455e;
+  font-size: max(11px, .78em);
+  white-space: nowrap;
+}
+
+#controls button:hover,
+#controls button:focus-visible {
+  background: #315675;
+}
+
+/* Flight category badges */
+.stationlabel {
+  color: #f4f7fa;
+  font-weight: 700;
+  font-size: 1.08em;
+}
+
+.flightbadge {
+  display: inline-block;
+  padding: .12em .5em;
+  border-radius: 4px;
+  font-weight: bold;
+  font-size: 1.08em;
+  background: #44515d;
+  color: white;
+}
+
+.flightbadge.vfr {
+  background: #008000;
+}
+
+.flightbadge.mvfr {
+  background: #235ba5;
+}
+
+.flightbadge.ifr {
+  background: #a52c35;
+}
+
+.flightbadge.lifr {
+  background: #8c327f;
+}
+
+/* Wind & runway tile */
+.windgraphic {
+  float: left;
+  width: 5.2em;
+  height: 5.2em;
+  margin-right: .55em;
+}
+
+.winddetails {
+  font-size: .76em;
+  line-height: 1.45;
+  margin: .3em 0;
+  clear: both;
+}
+
+.windtile {
+  display: flex;
+  flex-direction: column;
+}
+
+.windlayout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: .5em;
+  align-items: center;
+}
+
+.windleft {
+  text-align: center;
+  min-width: 0;
+}
+
+.windtile .windgraphic {
+  float: none;
+  width: 100%;
+  height: 20vh;
+  max-height: 20vh;
+  margin: 0;
+  display: block;
+}
+
+.windvalue {
+  font-size: 1.45em;
+  font-weight: 800;
+  color: #5ee3ff;
+  line-height: 1.1;
+}
+
+.windcards {
+  display: grid;
+  gap: .3em;
+  min-width: 0;
+}
+
+.windcard {
+  background: #0d2539;
+  border-radius: 5px;
+  padding: .25em .4em;
+  display: grid;
+  gap: .08em;
+  line-height: 1.1;
+}
+
+.windcard b {
+  font-size: 1.05em;
+}
+
+.windcard strong {
+  font-size: 1.38em;
+}
+
+.windcard span {
+  font-size: 1.03em;
+  font-weight: 600;
+}
+
+.windcard small {
+  font-size: .7em;
+}
+
+.headwind {
+  color: #00c853;
+}
+
+.tailwind {
+  color: #ffd740;
+}
+
+.favored {
+  color: #00c853;
+  font-size: .8em;
+  letter-spacing: .04em;
+}
+
+.windtile > small {
+  display: block;
+  margin: 0;
+}
+
+.windnote {
+  line-height: 1.25;
+  padding: .05em .15em 0;
+}
+
+/* Main dashboard layout */
+.dashboard {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: .35em;
+}
+
+.leftstack {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  align-content: stretch;
+  gap: .35em;
+}
+
+/* Hourly forecast table */
+.forecast {
+  font-variant-numeric: tabular-nums;
+}
+
+.forecast th:first-child,
+.forecast td:first-child {
+  text-align: left;
+  color: #b8d3e9;
+  font-weight: bold;
+}
+
+.forecast th:first-child {
+  width: 23%;
+}
+
+.forecast td,
+.forecast th {
+  font-size: 1em;
+  padding: .15em .08em;
+}
+
+.forecast td {
+  white-space: normal;
+}
+
+.forecast tr:nth-child(even) {
+  background: #ffffff05;
+}
+
+.forecast tr:first-child {
+  background: #0d2539;
+}
+
+.forecast .vfr {
+  color: #00c853;
+}
+
+.forecast .mvfr {
+  color: #2979ff;
+}
+
+.forecast .ifr {
+  color: #ff4545;
+}
+
+.forecast .lifr {
+  color: #e040fb;
+}
+
+.forecast .precip {
+  color: #83c8ff;
+  font-weight: 700;
+}
+
+.forecast .thunder {
+  color: #ffd18a;
+  font-weight: 700;
+}
+
+/* Advisories bar */
+.advisory {
+  font-size: .83em;
+  padding: .4vw .65vw;
+}
+
+.advisory h2 {
+  display: inline;
+  margin: 0 1em 0 0;
+}
+
+.advisory .sigmet {
+  color: #ff5555;
+  font-weight: 700;
+}
+
+/* Bottom reports (winds aloft, raw METAR/TAF) */
+.bottomreports {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 2.55fr);
+  gap: .35em;
+}
+
+.bottomreports section {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.bottomreports h2 {
+  font-size: .82em;
+}
+
+.daylight > div {
+  line-height: 1.55;
+  font-size: .92em;
+}
+
+.daylight .solarline {
+  display: flex;
+  justify-content: space-between;
+  gap: .3em;
+  white-space: nowrap;
+}
+
+.bottomreports table {
+  width: 100%;
+  font-size: .88em;
+}
+
+.bottomreports td {
+  padding: .2em .08em;
+}
+
+.reportbox pre {
+  font-size: .83em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.bottomreports pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: .88em;
+}
+
+/* Radar panel */
+.radarpanel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.radartools {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3em;
+  align-items: center;
+  margin-bottom: .3em;
+}
+
+.radartools button {
+  padding: .15em .55em;
+  border: 1px solid #55748a;
+  background: #24455e;
+  font-size: .78em;
+}
+
+.radartools a {
+  font-size: .78em;
+  padding: .15em .55em;
+}
+
+#radarbox {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  aspect-ratio: auto;
+  position: relative;
+  overflow: hidden;
+  background: #172735;
+  touch-action: none;
+  cursor: grab;
+}
+
+#radarbox canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+#radarbox iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: white;
+}
+
+#radarbox.awc {
+  touch-action: auto;
+  cursor: auto;
+}
+
+#radarbox.awc canvas {
+  display: none;
+}
+
+.radartip {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  max-width: min(24em, calc(100% - 16px));
+  padding: .4em .55em;
+  border-radius: 7px;
+  background: rgba(8, 23, 37, 0.94);
+  border: 1px solid #55748a;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  color: #f4f7fa;
+  font-size: max(11px, .72em);
+  line-height: 1.3;
+}
+
+.radartip[hidden] {
+  display: none;
+}
+
+.tiphead {
+  display: flex;
+  align-items: center;
+  gap: .45em;
+  margin-bottom: .25em;
+}
+
+.tiphead .flightbadge {
+  font-size: .85em;
+  padding: .05em .4em;
+}
+
+.tipage,
+.tipmeta {
+  color: #b6cadd;
+  font-size: .92em;
+}
+
+.tipmetar {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: .95em;
+  color: #f4f7fa;
+}
+
+#radarstamp {
+  font-size: .75em;
+  margin-top: .3em;
+}
+
+.legend {
+  font-size: .76em;
+  display: flex;
+  gap: .6em;
+  flex-wrap: wrap;
+}
+
+/* Fullscreen radar view */
+body.radarfull .grid,
+body.radarfull .leftstack,
+body.radarfull main > .muted {
+  display: none;
+}
+
+body.radarfull .dashboard {
+  grid-template-columns: 1fr;
+}
+
+body.radarfull #radarbox {
+  min-height: 0;
+}
+
+.radarfull .radarpanel {
+  height: 100%;
+}
+
+/* Burn-in sweep & quiet-hours sleep overlays */
+#burnin-sweep {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+  background: linear-gradient(
+    115deg,
+    #000000 0%,
+    #102a43 12%,
+    #d9e2ec 24%,
+    #ffffff 31%,
+    #2563eb 44%,
+    #10b981 56%,
+    #f59e0b 68%,
+    #ef4444 80%,
+    #808080 91%,
+    #000000 100%
+  );
+  background-size: 400% 100%;
+  background-position: 0% 50%;
+}
+
+#burnin-sweep.active {
+  opacity: 1;
+  pointer-events: auto;
+  cursor: none;
+  animation: burninSweep var(--sweep-duration, 12s) ease-in-out forwards;
+}
+
+@keyframes burninSweep {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+#burnin-sleep {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #000000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.2s ease;
+}
+
+#burnin-sleep.active {
+  opacity: 1;
+  pointer-events: auto;
+  cursor: none;
+}

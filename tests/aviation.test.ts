@@ -1,0 +1,222 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildForecastModel,
+  computeAloftRows,
+  computeRunwayCards,
+  condensationAltitude,
+  densityAltitude,
+  flightCat,
+  formatWindReadout,
+  freezingAltitude,
+  parseClouds,
+  selectPrimaryMetar,
+  trend,
+} from '~/lib/aviation';
+import { getSolarTimes } from '~/lib/solar';
+import { decodeWeather, decodeWxToken } from '~/lib/wxDecode';
+import type { MetarObservation, WeatherCache } from '~/types/weather';
+
+describe('parseClouds & flightCat', () => {
+  it('identifies lowest BKN/OVC/VV layer as ceiling', () => {
+    const parsed = parseClouds({
+      icaoId: 'KHYI',
+      obsTime: 1000,
+      clouds: [
+        { cover: 'SCT', base: 1800 },
+        { cover: 'FEW', base: 700 },
+        { cover: 'BKN', base: 2400 },
+        { cover: 'OVC', base: 4500 },
+      ],
+    });
+    expect(parsed.layers.map((l) => l.base)).toEqual([700, 1800, 2400, 4500]);
+    expect(parsed.ceiling).toEqual({ cover: 'BKN', base: 2400, type: '' });
+    expect(parsed.status).toBe('');
+  });
+
+  it('falls back to rawOb pre-RMK when clouds array is empty', () => {
+    const parsed = parseClouds({
+      icaoId: 'KHYI',
+      obsTime: 1000,
+      clouds: [],
+      rawOb: 'METAR KHYI 092254Z 18010KT 4SM BR FEW008 BKN015CB RMK AO2 OVC005',
+    });
+    expect(parsed.layers).toEqual([
+      { cover: 'FEW', base: 800, type: '' },
+      { cover: 'BKN', base: 1500, type: 'CB' },
+    ]);
+    expect(parsed.ceiling?.base).toBe(1500);
+  });
+
+  it('computes flight categories from visibility and ceiling when fltCat absent', () => {
+    expect(flightCat({ icaoId: 'KHYI', obsTime: 0, visib: 0.5, clouds: [{ cover: 'CLR', base: null }] })).toBe('LIFR');
+    expect(flightCat({ icaoId: 'KHYI', obsTime: 0, visib: 10, clouds: [{ cover: 'VV', base: 400 }] })).toBe('LIFR');
+    expect(flightCat({ icaoId: 'KHYI', obsTime: 0, visib: 2, clouds: [{ cover: 'FEW', base: 4000 }] })).toBe('IFR');
+    expect(flightCat({ icaoId: 'KHYI', obsTime: 0, visib: 5, clouds: [{ cover: 'SCT', base: 5000 }] })).toBe('MVFR');
+    expect(flightCat({ icaoId: 'KHYI', obsTime: 0, visib: 10, clouds: [{ cover: 'BKN', base: 3500 }] })).toBe('VFR');
+  });
+});
+
+describe('altitude & pressure trend math', () => {
+  it('computes humid virtual-temperature density altitude for 50R', () => {
+    const da = densityAltitude({
+      icaoId: 'KHYI',
+      obsTime: 0,
+      altim: 1013.25,
+      temp: 15,
+      dewp: 15,
+    });
+    expect(da).toBe(878);
+
+    const dryDa = densityAltitude({
+      icaoId: 'KHYI',
+      obsTime: 0,
+      altim: 1013.25,
+      temp: 15,
+      dewp: -40,
+    });
+    expect(dryDa).toBeLessThan(da!);
+
+    const hotDa = densityAltitude({
+      icaoId: 'KHYI',
+      obsTime: 0,
+      altim: 1010,
+      temp: 35,
+      dewp: 20,
+    });
+    expect(hotDa).toBeGreaterThan(3000);
+
+    expect(densityAltitude({ icaoId: 'KHYI', obsTime: 0, altim: 700, temp: 20 })).toBeNull();
+  });
+
+  it('estimates condensation and freezing altitudes rounded to 100 ft', () => {
+    expect(condensationAltitude({ icaoId: 'KHYI', obsTime: 0, temp: 20, dewp: 10 })).toBe(4500);
+    expect(condensationAltitude({ icaoId: 'KHYI', obsTime: 0, temp: 10, dewp: 10 })).toBe(532);
+    expect(freezingAltitude({ icaoId: 'KHYI', obsTime: 0, temp: 10 })).toBe(5500);
+    expect(freezingAltitude({ icaoId: 'KHYI', obsTime: 0, temp: -2 })).toBe(532);
+  });
+
+  it('computes 3h pressure trend arrows', () => {
+    const now = 20_000;
+    const base: MetarObservation = { icaoId: 'KHYI', obsTime: now, altim: 1013.25 };
+    const reports: MetarObservation[] = [
+      base,
+      { icaoId: 'KHYI', obsTime: now - 10800, altim: 1011.25 },
+    ];
+    expect(trend(base, reports)).toContain('↑ +0.06 in 3h');
+    expect(trend(base, [base])).toBe(' • Trend unavailable');
+  });
+});
+
+describe('wind components & primary METAR selection', () => {
+  it('selects primary METAR in KHYI -> KAUS -> KBAZ priority order within 90 min', () => {
+    const nowMs = 1_700_000_000_000;
+    const nowSec = nowMs / 1000;
+    const cache: WeatherCache = {
+      metar: {
+        fetched: nowSec,
+        data: [
+          { icaoId: 'KHYI', obsTime: nowSec - 6000 }, // stale (>90m)
+          { icaoId: 'KAUS', obsTime: nowSec - 1200 }, // fresh fallback
+          { icaoId: 'KBAZ', obsTime: nowSec - 600 },
+        ],
+      },
+    };
+    const { metar } = selectPrimaryMetar(cache, nowMs);
+    expect(metar?.icaoId).toBe('KAUS');
+  });
+
+  it('computes runway 18/36 wind components and calm preference', () => {
+    expect(formatWindReadout({ icaoId: 'KHYI', obsTime: 0, wspd: 0, wdir: 0 })).toBe('Calm');
+    expect(formatWindReadout({ icaoId: 'KHYI', obsTime: 0, wspd: 12, wdir: 360, wgst: 20 })).toBe('360° 12G20 kt');
+
+    const calm = computeRunwayCards({ icaoId: 'KHYI', obsTime: 0, wspd: 0, wdir: 0 });
+    expect(calm.calmOrVariable).toBe(true);
+    expect(calm.cards[0]).toMatchObject({ rwy: 18, preferred: true, statusOnly: 'CALM' });
+    expect(calm.cards[1]).toMatchObject({ rwy: 36, preferred: false, statusOnly: 'CALM' });
+
+    const head18 = computeRunwayCards({ icaoId: 'KHYI', obsTime: 0, wspd: 10, wdir: 182 });
+    expect(head18.cards[0]).toMatchObject({ rwy: 18, favored: true, headwindKt: 10, tailwind: false, crosswindKt: 0 });
+    expect(head18.cards[1]).toMatchObject({ rwy: 36, favored: false, headwindKt: 10, tailwind: true, crosswindKt: 0 });
+  });
+});
+
+describe('NWS forecast, GFS winds aloft, weather decode, solar', () => {
+  it('expands multi-hour NWS ISO-8601 durations into 6 hourly columns', () => {
+    const nowMs = Date.UTC(2026, 11, 11, 17, 15, 0);
+    const startIso = new Date(Math.ceil(nowMs / 3600000) * 3600000).toISOString();
+    const cache: WeatherCache = {
+      grid: {
+        fetched: nowMs / 1000,
+        data: {
+          properties: {
+            ceilingHeight: { values: [{ validTime: `${startIso}/PT6H`, value: -1 }] },
+            visibility: { values: [{ validTime: `${startIso}/PT6H`, value: 16093.44 }] },
+            windDirection: { values: [{ validTime: `${startIso}/PT6H`, value: 180 }] },
+            windSpeed: { values: [{ validTime: `${startIso}/PT6H`, value: 18.52 }] }, // 10 kt
+            windGust: { values: [{ validTime: `${startIso}/PT6H`, value: 37.04 }] }, // 20 kt
+            probabilityOfPrecipitation: { values: [{ validTime: `${startIso}/PT6H`, value: 50 }] },
+            probabilityOfThunder: { values: [{ validTime: `${startIso}/PT6H`, value: 25 }] },
+            temperature: { values: [{ validTime: `${startIso}/PT6H`, value: 22 }] },
+          },
+        },
+      },
+    };
+
+    const rows = buildForecastModel(cache, nowMs);
+    expect(rows).not.toBeNull();
+    expect(rows![1].cells[0]).toEqual({ text: 'None', className: 'vfr' });
+    expect(rows![4].cells[0]).toEqual({ text: '10G20', className: undefined });
+    expect(rows![5].cells[0]).toEqual({ text: '50%', className: 'precip' });
+    expect(rows![6].cells[0]).toEqual({ text: '25%', className: 'thunder' });
+    expect(rows![8].cells[0]).toEqual({ text: 'VFR', className: 'vfr' });
+  });
+
+  it('interpolates GFS winds aloft using u/v vectors across 350°/010°', () => {
+    const nowMs = Date.UTC(2026, 11, 11, 18, 0, 0);
+    const timeStr = new Date(nowMs).toISOString().slice(0, 16);
+    const cache: WeatherCache = {
+      aloft: {
+        fetched: nowMs / 1000,
+        data: {
+          hourly: {
+            time: [timeStr],
+            geopotential_height_925hPa: [762], // ~2500 ft
+            wind_direction_925hPa: [350],
+            wind_speed_925hPa: [20],
+            temperature_925hPa: [12],
+            geopotential_height_900hPa: [1066.8], // ~3500 ft
+            wind_direction_900hPa: [10],
+            wind_speed_900hPa: [20],
+            temperature_900hPa: [10],
+          },
+        },
+      },
+    };
+
+    const rows = computeAloftRows(cache, nowMs);
+    expect(rows?.[0]).toEqual({
+      altitudeFt: 3000,
+      dirDeg: 360,
+      speedKt: 20,
+      tempC: 11,
+    });
+    expect(rows?.[1].dirDeg).toBeNull();
+  });
+
+  it('decodes METAR present weather tokens cleanly', () => {
+    expect(decodeWxToken('NSW')).toBe('');
+    expect(decodeWxToken('+FC')).toBe('tornado / waterspout');
+    expect(decodeWeather('-RA BR')).toBe('Light rain, mist');
+    expect(decodeWeather('+TSRA BR')).toBe('Thunderstorm with heavy rain, mist');
+    expect(decodeWeather('VCSH')).toBe('Showers in vicinity');
+    expect(decodeWeather('FZRA')).toBe('Freezing rain');
+  });
+
+  it('computes ordered NOAA solar events for 50R', () => {
+    const events = getSolarTimes(Date.UTC(2026, 11, 11, 18, 0, 0));
+    expect(events.map((e) => e.label)).toEqual(['Civil dawn', 'Sunrise', 'Sunset', 'Civil dusk']);
+    expect(events[0].timestampMs).toBeLessThan(events[1].timestampMs);
+    expect(events[1].timestampMs).toBeLessThan(events[2].timestampMs);
+    expect(events[2].timestampMs).toBeLessThan(events[3].timestampMs);
+  });
+});

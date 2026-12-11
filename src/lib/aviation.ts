@@ -1,0 +1,379 @@
+import {
+  ALOFT_DISPLAY_ALTITUDES,
+  ALOFT_PRESSURE_LEVELS,
+  FIELD_ELEV_FT,
+  PRIMARY_METAR_PRIORITY,
+  RUNWAY_ENDS,
+} from '~/config/station';
+import { fmt, fresh, localTime, num, tzAbbr } from '~/lib/time';
+import type { CloudLayer, FlightCategory, MetarObservation, WeatherCache } from '~/types/weather';
+
+const CEILING_COVERS = ['BKN', 'OVC', 'OVX', 'VV'] as const;
+const CLEAR_COVERS = ['CLR', 'SKC', 'NSC', 'NCD', 'CAVOK'] as const;
+
+export interface ParsedClouds {
+  layers: CloudLayer[];
+  ceiling: CloudLayer | null;
+  clear: string | null;
+  status: string;
+}
+
+export function parseClouds(m: MetarObservation | null | undefined): ParsedClouds {
+  if (!m) return { layers: [], ceiling: null, clear: null, status: 'Observation unavailable' };
+
+  let layers: CloudLayer[] = (m.clouds || [])
+    .filter((x): x is { cover: string; base: number; type?: string | null } => Boolean(x.cover) && num(x.base))
+    .map((x) => ({ cover: x.cover, base: x.base, type: x.type || '' }));
+
+  const raw = (m.rawOb || '').split(/\bRMK\b/)[0] || '';
+  if (!layers.length && raw) {
+    layers = [...raw.matchAll(/\b(FEW|SCT|BKN|OVC|OVX|VV)(\d{3})(CB|TCU)?\b/g)].map((match) => ({
+      cover: match[1],
+      base: Number(match[2]) * 100,
+      type: match[3] || '',
+    }));
+  }
+
+  layers.sort((a, b) => a.base - b.base);
+  const ceiling = layers.find((x) => (CEILING_COVERS as readonly string[]).includes(x.cover)) || null;
+  if (layers.length) {
+    return { layers, ceiling, clear: null, status: ceiling ? '' : 'No ceiling' };
+  }
+
+  const clearCloud = (m.clouds || []).find(
+    (x) => x.cover && (CLEAR_COVERS as readonly string[]).includes(x.cover)
+  )?.cover;
+  const clearRaw = raw.match(/\b(CLR|SKC|NSC|NCD|CAVOK)\b/)?.[1];
+  const clear = clearCloud || clearRaw || null;
+  if (clear) {
+    return { layers: [], ceiling: null, clear, status: 'No ceiling' };
+  }
+
+  return { layers: [], ceiling: null, clear: null, status: 'Clouds unavailable' };
+}
+
+export function flightCat(m: MetarObservation | null | undefined): FlightCategory {
+  if (!m) return 'Unknown';
+  if (m.fltCat === 'VFR' || m.fltCat === 'MVFR' || m.fltCat === 'IFR' || m.fltCat === 'LIFR') {
+    return m.fltCat;
+  }
+
+  const v = typeof m.visib === 'string' ? parseFloat(m.visib) : m.visib;
+  const { ceiling, clear, layers } = parseClouds(m);
+  const base = ceiling ? ceiling.base : clear || layers.length ? Infinity : null;
+
+  if (!num(v) || base === null) return 'Unknown';
+  if (v < 1 || base < 500) return 'LIFR';
+  if (v < 3 || base < 1000) return 'IFR';
+  if (v <= 5 || base <= 3000) return 'MVFR';
+  return 'VFR';
+}
+
+export function trend(m: MetarObservation | null | undefined, reports: MetarObservation[]): string {
+  if (!m || !num(m.altim)) return '';
+  const r = reports
+    .filter(
+      (x) =>
+        x.icaoId === m.icaoId &&
+        num(x.altim) &&
+        m.obsTime - x.obsTime >= 9000 &&
+        m.obsTime - x.obsTime <= 12960
+    )
+    .sort((a, b) => Math.abs(m.obsTime - a.obsTime - 10800) - Math.abs(m.obsTime - b.obsTime - 10800))[0];
+
+  if (!r || !num(r.altim)) return ' • Trend unavailable';
+  const d = (m.altim - r.altim) * 0.02953;
+  if (Math.abs(d) < 0.005) return ' • Steady (3h)';
+  const arrow = d >= 0.02 ? '↑' : d <= -0.02 ? '↓' : '→';
+  return ` • ${arrow} ${d >= 0 ? '+' : ''}${d.toFixed(2)} in 3h`;
+}
+
+export function densityAltitude(m: MetarObservation | null | undefined): number | null {
+  if (!num(m?.altim) || !num(m?.temp) || m.altim < 850 || m.altim > 1100 || m.temp < -80 || m.temp > 60) {
+    return null;
+  }
+  const pressureAlt = FIELD_ELEV_FT + 145442.16 * (1 - Math.pow(m.altim / 1013.25, 0.190263));
+  const stationPress = 1013.25 * Math.pow(1 - pressureAlt / 145442.16, 5.25588);
+  let vaporPress = 0;
+  if (num(m.dewp) && m.dewp >= -80 && m.dewp <= 60) {
+    const dewp = Math.min(m.dewp, m.temp);
+    vaporPress = 6.1121 * Math.pow(10, (7.5 * dewp) / (237.3 + dewp));
+  }
+  const virtualTempK = (m.temp + 273.15) / (1 - (vaporPress / stationPress) * 0.378);
+  const densityAlt = 145442.16 * (1 - Math.pow(stationPress / 1013.25 / (virtualTempK / 288.15), 0.234969));
+  return Math.round(densityAlt);
+}
+
+/** Estimate lifted condensation altitude (ft MSL) from temp/dewpoint spread at 2.5°C/1,000 ft. */
+export function condensationAltitude(m: MetarObservation | null | undefined): number | null {
+  if (!num(m?.temp) || !num(m?.dewp) || m.temp < -80 || m.temp > 60 || m.dewp < -80 || m.dewp > 60) {
+    return null;
+  }
+  const spread = Math.max(0, m.temp - m.dewp);
+  if (spread === 0) return FIELD_ELEV_FT;
+  return Math.round((FIELD_ELEV_FT + (spread / 2.5) * 1000) / 100) * 100;
+}
+
+/** Estimate freezing altitude (ft MSL) from surface temperature at 2°C/1,000 ft. */
+export function freezingAltitude(m: MetarObservation | null | undefined): number | null {
+  if (!num(m?.temp) || m.temp < -80 || m.temp > 60) {
+    return null;
+  }
+  if (m.temp <= 0) return FIELD_ELEV_FT;
+  return Math.round((FIELD_ELEV_FT + (m.temp / 2) * 1000) / 100) * 100;
+}
+
+export function windColor(n: number | null | undefined): string {
+  return !num(n) ? '#aab5bf' : n <= 10 ? '#00c853' : n < 20 ? '#ffd740' : '#ff4545';
+}
+
+export function selectPrimaryMetar(
+  data: WeatherCache,
+  nowMs = Date.now()
+): { metar: MetarObservation | null; reports: MetarObservation[] } {
+  const now = nowMs / 1000;
+  const reports = fresh(data, 'metar', 10800, nowMs) || [];
+
+  for (const id of PRIMARY_METAR_PRIORITY) {
+    const r = reports
+      .filter((x) => x.icaoId === id && num(x.obsTime) && now - x.obsTime >= -300 && now - x.obsTime <= 5400)
+      .sort((a, b) => b.obsTime - a.obsTime)[0];
+    if (r) return { metar: r, reports };
+  }
+  return { metar: null, reports };
+}
+
+export function formatWindReadout(m: MetarObservation | null | undefined): string {
+  if (m?.wspd === 0) return 'Calm';
+  if (num(m?.wdir) && num(m?.wspd)) {
+    return `${String(m.wdir || 360).padStart(3, '0')}° ${m.wspd}${num(m.wgst) ? 'G' + m.wgst : ''} kt`;
+  }
+  if (m?.wdir === 'VRB') {
+    return `VRB ${m.wspd ?? '—'}${num(m.wgst) ? 'G' + m.wgst : ''} kt`;
+  }
+  return '—';
+}
+
+export interface RunwayCardModel {
+  rwy: number;
+  label: string;
+  preferred?: boolean;
+  favored?: boolean;
+  statusOnly?: 'CALM' | 'VARIABLE' | 'UNAVAILABLE';
+  headwindKt?: number;
+  tailwind?: boolean;
+  crosswindKt?: number;
+  crosswindSide?: string;
+  crosswindColor?: string;
+  gustText?: string;
+}
+
+export function computeRunwayCards(m: MetarObservation | null | undefined): {
+  cards: RunwayCardModel[];
+  calmOrVariable: boolean;
+} {
+  const calm = m?.wspd === 0;
+  const vrb = !calm && m?.wdir === 'VRB';
+  const calmOrVariable = calm || vrb;
+
+  const cards: RunwayCardModel[] = RUNWAY_ENDS.map(({ rwy, headingTrue, preferredCalm }) => {
+    const label = `RWY ${rwy}`;
+    if (calmOrVariable) {
+      return {
+        rwy,
+        label,
+        preferred: preferredCalm,
+        statusOnly: calm ? 'CALM' : 'VARIABLE',
+      };
+    }
+    if (!num(m?.wdir) || !num(m?.wspd)) {
+      return { rwy, label, statusOnly: 'UNAVAILABLE' };
+    }
+
+    const a = ((m.wdir - headingTrue) * Math.PI) / 180;
+    const hc = Math.cos(a);
+    const xc = Math.sin(a);
+    const H = Math.round(m.wspd * Math.abs(hc));
+    const X = Math.round(m.wspd * Math.abs(xc));
+    const hasGust = num(m.wgst);
+    const side = xc > 0 ? 'from right' : 'from left';
+    const tailwind = hc < 0;
+    const maxCross = Math.max(X, hasGust ? Math.round((m.wgst as number) * Math.abs(xc)) : 0);
+
+    return {
+      rwy,
+      label,
+      favored: H >= 2 && !tailwind,
+      headwindKt: H,
+      tailwind,
+      crosswindKt: X,
+      crosswindSide: X ? ` · ${side}` : '',
+      crosswindColor: windColor(maxCross),
+      gustText: hasGust
+        ? `Gust: ${Math.round((m.wgst as number) * Math.abs(hc))} ${tailwind ? 'tail' : 'head'} / ${Math.round((m.wgst as number) * Math.abs(xc))} cross kt`
+        : undefined,
+    };
+  });
+
+  return { cards, calmOrVariable };
+}
+
+export interface ForecastCell {
+  text: string;
+  className?: string;
+}
+
+export interface ForecastRow {
+  label: string;
+  cells: ForecastCell[];
+}
+
+export function buildForecastModel(data: WeatherCache, nowMs = Date.now()): ForecastRow[] | null {
+  const g = fresh(data, 'grid', 3600, nowMs)?.properties;
+  if (!g) return null;
+
+  const props = g;
+  function at(k: keyof NonNullable<typeof props>, t: number): number | null {
+    const a = props[k]?.values || [];
+    for (const x of a) {
+      const [start, d] = x.validTime.split('/');
+      if (!start || !d) continue;
+      const m = d.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?$/);
+      if (!m) continue;
+      const b = Date.parse(start);
+      const e = b + (Number(m[1] || 0) * 24 * 60 + Number(m[2] || 0) * 60 + Number(m[3] || 0)) * 60000;
+      if (t >= b && t < e) return x.value;
+    }
+    return null;
+  }
+
+  const baseHour = Math.ceil(nowMs / 3600000) * 3600000;
+  const zoneLabel = [
+    ...new Set(Array.from({ length: 6 }, (_, i) => tzAbbr(baseHour + i * 3600000))),
+  ].join('/');
+
+  const cat = (x: number | null, limits: [number, number, number]) =>
+    !num(x) ? '' : x < limits[0] ? 'lifr' : x < limits[1] ? 'ifr' : x <= limits[2] ? 'mvfr' : 'vfr';
+  const rank = ['vfr', 'mvfr', 'ifr', 'lifr'] as const;
+
+  const hourlyCells: ForecastCell[][] = Array.from({ length: 6 }, (_, i) => {
+    const t = baseHour + i * 3600000;
+    const c = at('ceilingHeight', t);
+    const v = at('visibility', t);
+    const w = at('windSpeed', t);
+    const dir = at('windDirection', t);
+    const gust = at('windGust', t);
+    const th = at('probabilityOfThunder', t);
+    const pop = at('probabilityOfPrecipitation', t);
+    const temp = at('temperature', t);
+
+    const noCeiling = num(c) && c < 0;
+    const cf = num(c) && c >= 0 ? c / 0.3048 : null;
+    const vs = num(v) ? v / 1609.344 : null;
+    const windKt = num(w) ? Math.round(w * 0.539957) : null;
+    const gustKt = num(gust) ? Math.round(gust * 0.539957) : null;
+    const showGust = windKt !== null && gustKt !== null && gustKt - windKt >= 5;
+    const windDir = num(dir) ? String(Math.round(dir) || 360).padStart(3, '0') + '°' : '—';
+    const windSpeed = windKt !== null ? `${windKt}${showGust ? 'G' + gustKt : ''}` : '—';
+
+    const cc = noCeiling ? 'vfr' : cat(cf, [500, 1000, 3000]) || '';
+    const vc = cat(vs, [1, 3, 5]) || '';
+    const fc =
+      cc && vc
+        ? rank[
+            Math.max(
+              rank.indexOf(cc as (typeof rank)[number]),
+              rank.indexOf(vc as (typeof rank)[number])
+            )
+          ]
+        : '';
+
+    return [
+      { text: localTime(t) },
+      {
+        text: noCeiling ? 'None' : num(cf) ? `${Math.round(cf / 100) * 100} ft` : '—',
+        className: cc,
+      },
+      { text: num(vs) ? vs.toFixed(1) : '—', className: vc },
+      { text: windDir },
+      { text: windSpeed },
+      { text: fmt(pop, '%'), className: num(pop) && pop >= 40 ? 'precip' : '' },
+      { text: fmt(th, '%'), className: num(th) && th >= 20 ? 'thunder' : '' },
+      { text: fmt(temp, '°C') },
+      { text: fc ? fc.toUpperCase() : '—', className: fc },
+    ];
+  });
+
+  const labels = [
+    zoneLabel,
+    'Ceiling AGL',
+    'Visibility SM',
+    'Wind dir (true)',
+    'Wind speed (kt)',
+    'Precip %',
+    'Thunder %',
+    'Temp °C',
+    'Category',
+  ];
+
+  return labels.map((label, j) => ({
+    label,
+    cells: hourlyCells.map((col) => col[j]),
+  }));
+}
+
+export interface AloftRow {
+  altitudeFt: number;
+  dirDeg: number | null;
+  speedKt: number | null;
+  tempC: number | null;
+}
+
+export function computeAloftRows(data: WeatherCache, nowMs = Date.now()): AloftRow[] | null {
+  const h = fresh(data, 'aloft', 3600, nowMs)?.hourly;
+  if (!h || !Array.isArray(h.time) || !h.time.length) return null;
+
+  const i = h.time.reduce(
+    (best, x, j) =>
+      Math.abs(Date.parse(x + 'Z') - nowMs) < Math.abs(Date.parse(h.time[best] + 'Z') - nowMs) ? j : best,
+    0
+  );
+
+  const points = ALOFT_PRESSURE_LEVELS.map((p) => {
+    const get = (k: string) => (h[`${k}_${p}hPa`] as Array<number | null> | undefined)?.[i];
+    const z = get('geopotential_height');
+    const s = get('wind_speed');
+    const d = get('wind_direction');
+    const t = get('temperature');
+    return num(z) && num(s) && num(d) && num(t)
+      ? {
+          z: z * 3.28084,
+          u: s * Math.sin((d * Math.PI) / 180),
+          v: s * Math.cos((d * Math.PI) / 180),
+          t,
+        }
+      : null;
+  })
+    .filter((x): x is { z: number; u: number; v: number; t: number } => x !== null)
+    .sort((x, y) => x.z - y.z);
+
+  return ALOFT_DISPLAY_ALTITUDES.map((z) => {
+    const j = points.findIndex((x) => x.z >= z);
+    if (j < 1) {
+      return { altitudeFt: z, dirDeg: null, speedKt: null, tempC: null };
+    }
+    const l = points[j - 1];
+    const r = points[j];
+    const q = (z - l.z) / (r.z - l.z);
+    const mix = (k: 'u' | 'v' | 't') => l[k] + q * (r[k] - l[k]);
+    const u = mix('u');
+    const v = mix('v');
+    const d = Math.round((((Math.atan2(u, v) * 180) / Math.PI + 360) % 360) / 10) * 10 || 360;
+    return {
+      altitudeFt: z,
+      dirDeg: d,
+      speedKt: Math.round(Math.hypot(u, v)),
+      tempC: Math.round(mix('t')),
+    };
+  });
+}
