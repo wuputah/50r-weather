@@ -1,25 +1,71 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AWC_URL, FIELD_LAT, FIELD_LON, RADAR_AIRPORTS } from '~/config/station';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AWC_URL, FIELD_LAT, FIELD_LON } from '~/config/station';
 import {
-  drawWindBarb,
+  chooseTileZoom,
+  clampRadarCenter,
+  clampRadarZoom,
+  computeDefaultRadarZoom,
+  DEFAULT_RADAR_ZOOM,
   findHoveredStation,
-  projectMap,
-  stationLabelPos,
+  getVisibleTileRange,
+  panCenterByDelta,
+  zoomAroundPoint,
   type HoveredStationHit,
+  type VisibleTileRange,
 } from '~/lib/radarMath';
+import { drawRadarScene, esriTileUrl, radarTileUrl } from '~/lib/radarRenderer';
+import { RadarTileCache, tileKey, wrapTileX, type TileRequest } from '~/lib/radarTileCache';
 import { fresh, localTime, tzAbbr } from '~/lib/time';
 import type { WeatherCache } from '~/types/weather';
 
 const IDLE_RESET_TIMEOUT_MS = 5 * 60 * 1000;
-const RADAR_OPACITY = 0.5;
-const DEFAULT_ZOOM = 8;
-const MIN_ZOOM = 6;
-const MAX_ZOOM = 12;
+const RADAR_STALE_MS = 5_400_000;
+const ZOOM_TWEEN_MS = 180;
+const HOME_TWEEN_MS = 240;
+const INERTIA_TAU_MS = 140;
+const INERTIA_MIN_SPEED = 0.03;
 
-interface RadarFrame {
-  c: HTMLCanvasElement;
+interface RadarFrameSpec {
+  key: string;
+  layer: string;
   t: Date;
 }
+
+interface CameraState {
+  lat: number;
+  lon: number;
+  zoom: number;
+}
+
+type CameraAnim =
+  | {
+      kind: 'inertia';
+      vx: number;
+      vy: number;
+      lastTime: number;
+    }
+  | {
+      kind: 'zoom';
+      startLat: number;
+      startLon: number;
+      startZoom: number;
+      targetZoom: number;
+      anchorX: number;
+      anchorY: number;
+      startTime: number;
+      durationMs: number;
+    }
+  | {
+      kind: 'panTo';
+      startLat: number;
+      startLon: number;
+      startZoom: number;
+      targetLat: number;
+      targetLon: number;
+      targetZoom: number;
+      startTime: number;
+      durationMs: number;
+    };
 
 interface RadarPanelProps {
   data: WeatherCache;
@@ -29,16 +75,32 @@ interface RadarPanelProps {
   onCollapse: () => void;
 }
 
-function clampZoom(z: number): number {
-  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+function easeOutCubic(t: number): number {
+  return 1 - (1 - t) ** 3;
+}
+
+function clearZoomStorage(): void {
+  try {
+    localStorage.setItem('radarZoomDefault', 'auto');
+    localStorage.removeItem('radarZoom');
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function saveZoomStorage(z: number): void {
+  try {
+    const rounded = Math.round(clampRadarZoom(z) * 100) / 100;
+    localStorage.setItem('radarZoomDefault', 'auto');
+    localStorage.setItem('radarZoom', String(rounded));
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }: RadarPanelProps) {
   const [awcMode, setAwcMode] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [zoom, setZoom] = useState(DEFAULT_ZOOM);
-  const [centerLat, setCenterLat] = useState(FIELD_LAT);
-  const [centerLon, setCenterLon] = useState(FIELD_LON);
   const [stampText, setStampText] = useState('Loading radar…');
   const [hoveredHit, setHoveredHit] = useState<HoveredStationHit | null>(null);
 
@@ -49,6 +111,9 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
   const dataRef = useRef(data);
   dataRef.current = data;
 
+  const nowMsRef = useRef(nowMs);
+  nowMsRef.current = nowMs;
+
   const awcModeRef = useRef(awcMode);
   awcModeRef.current = awcMode;
 
@@ -58,257 +123,550 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
   const onCollapseRef = useRef(onCollapse);
   onCollapseRef.current = onCollapse;
 
-  const framesRef = useRef<RadarFrame[]>([]);
+  const cameraRef = useRef<CameraState>({
+    lat: FIELD_LAT,
+    lon: FIELD_LON,
+    zoom: DEFAULT_RADAR_ZOOM,
+  });
+  const autoZoomRef = useRef(true);
+  const viewportRef = useRef<{ width: number; height: number; dpr: number }>({
+    width: 0,
+    height: 0,
+    dpr: 1,
+  });
+
+  const tileCacheRef = useRef<RadarTileCache | null>(null);
   const frameIndexRef = useRef(0);
-  const builtKeyRef = useRef<string | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
-  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const lastSyncSigRef = useRef<string | null>(null);
+  const drawRafRef = useRef<number | null>(null);
+  const animRafRef = useRef<number | null>(null);
+  const animStateRef = useRef<CameraAnim | null>(null);
 
-  // Restore saved zoom on client mount without causing SSR hydration mismatch
-  useEffect(() => {
-    try {
-      const saved = Number(localStorage.getItem('radarZoom'));
-      if (Number.isFinite(saved) && saved > 0) {
-        setZoom(clampZoom(saved));
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-  }, []);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const velocitySamplesRef = useRef<Array<{ t: number; x: number; y: number }>>([]);
+  const dragDistanceRef = useRef(0);
+  const wasDraggedRef = useRef(false);
+  const saveZoomTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const markActivity = () => {
-    lastActivityRef.current = Date.now();
-  };
-
-  const updateZoom = (delta: number) => {
-    markActivity();
-    setZoom((prev) => {
-      const next = clampZoom(prev + delta);
-      try {
-        localStorage.setItem('radarZoom', String(next));
-      } catch {
-        // Ignore storage access errors
-      }
-      return next;
-    });
-  };
-
-  const resetHome = () => {
-    markActivity();
-    setCenterLat(FIELD_LAT);
-    setCenterLon(FIELD_LON);
-    setZoom(DEFAULT_ZOOM);
-    try {
-      localStorage.setItem('radarZoom', String(DEFAULT_ZOOM));
-    } catch {
-      // Ignore storage access errors
-    }
-  };
-
-  // Compute radar timestamp once per poll/state change
   const radarMeta = fresh(data, 'radar', 1800, nowMs);
   const radarValidStr = radarMeta?.meta?.valid;
   const radarStamp = radarValidStr ? Date.parse(radarValidStr) : NaN;
   const metarFetched = data.metar?.fetched;
   const radarIsValid = Number.isFinite(radarStamp) && nowMs - radarStamp <= 1_800_000;
 
-  // Build 13 radar composite frames when projection, radar valid stamp, or METAR batch changes
-  useEffect(() => {
-    if (awcMode) return;
+  const radarFrames = useMemo<RadarFrameSpec[]>(() => {
+    if (!radarIsValid) return [];
+    const list: RadarFrameSpec[] = [];
+    for (let i = 12; i >= 0; i--) {
+      const t = new Date(radarStamp - i * 300_000);
+      const key = t.toISOString().slice(0, 16).replace(/[-T:]/g, '');
+      list.push({ key, layer: `radar-${key}`, t });
+    }
+    return list;
+  }, [radarIsValid, radarStamp]);
 
-    if (!radarIsValid) {
-      const canvas = canvasRef.current;
-      if (canvas) {
-        canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
-      }
-      framesRef.current = [];
-      builtKeyRef.current = null;
+  const radarFramesRef = useRef<RadarFrameSpec[]>(radarFrames);
+  radarFramesRef.current = radarFrames;
+
+  const radarValidRef = useRef(radarIsValid);
+  radarValidRef.current = radarIsValid;
+
+  const markActivity = useCallback(() => {
+    lastActivityRef.current = Date.now();
+  }, []);
+
+  const scheduleSaveZoom = useCallback((z: number) => {
+    if (saveZoomTimerRef.current) clearTimeout(saveZoomTimerRef.current);
+    saveZoomTimerRef.current = setTimeout(() => {
+      saveZoomStorage(z);
+    }, 180);
+  }, []);
+
+  const getActiveFrame = useCallback((): { frame: RadarFrameSpec | null; index: number } => {
+    const frames = radarFramesRef.current;
+    if (!radarValidRef.current || !frames.length) return { frame: null, index: 0 };
+    const idx = pausedRef.current
+      ? frames.length - 1
+      : ((frameIndexRef.current % frames.length) + frames.length) % frames.length;
+    return { frame: frames[idx] ?? null, index: idx };
+  }, []);
+
+  const updateStamp = useCallback(() => {
+    if (awcModeRef.current) return;
+    const frames = radarFramesRef.current;
+    const { frame } = getActiveFrame();
+    if (!radarValidRef.current || !frame || !frames.length) {
       setStampText('Radar unavailable or stale');
       return;
     }
-
-    const requestKey = [radarStamp, zoom, centerLat, centerLon, metarFetched].join();
-    if (builtKeyRef.current === requestKey && framesRef.current.length === 13) {
+    if (Date.now() - frame.t.getTime() > RADAR_STALE_MS) {
+      setStampText('Radar stale');
       return;
     }
 
-    let cancelled = false;
-    framesRef.current = [];
-    frameIndexRef.current = 0;
-
-    const scale = zoom < 12 ? 2 : 1;
-    const { z, W, H, world, left, top, stations } = projectMap(
-      zoom,
-      centerLat,
-      centerLon,
-      scale,
-      dataRef.current
-    );
-
-    const loadImage = (url: string) =>
-      new Promise<HTMLImageElement | null>((resolve) => {
-        const im = new Image();
-        const t = setTimeout(() => resolve(null), 12000);
-        im.onload = () => {
-          clearTimeout(t);
-          resolve(im);
-        };
-        im.onerror = () => {
-          clearTimeout(t);
-          resolve(null);
-        };
-        im.src = url;
-      });
-
-    async function buildLayer(urlForTile: (x: number, y: number) => string): Promise<HTMLCanvasElement | null> {
-      const c = document.createElement('canvas');
-      c.width = W;
-      c.height = H;
-      const ctx = c.getContext('2d');
-      if (!ctx) return null;
-      const jobs: Promise<boolean>[] = [];
-      for (let x = Math.floor(left / 256); x <= Math.floor((left + W - 1) / 256); x++) {
-        for (let y = Math.floor(top / 256); y <= Math.floor((top + H - 1) / 256); y++) {
-          jobs.push(
-            loadImage(urlForTile(x, y)).then((im) => {
-              if (im && !cancelled) {
-                ctx.drawImage(im, x * 256 - left, y * 256 - top, 256, 256);
-              }
-              return Boolean(im);
-            })
-          );
-        }
+    const cache = tileCacheRef.current;
+    const { width, height } = viewportRef.current;
+    if (cache && width > 0 && height > 0) {
+      const cam = cameraRef.current;
+      const range = getVisibleTileRange(cam.lat, cam.lon, cam.zoom, width, height);
+      const stats = cache.getLayerStats(
+        frame.layer,
+        range.tileZ,
+        range.minX,
+        range.maxX,
+        range.minY,
+        range.maxY
+      );
+      if (stats.total > 0 && stats.loaded === 0 && stats.loading === 0 && stats.errored === stats.total) {
+        setStampText('Radar tiles unavailable');
+        return;
       }
-      const results = await Promise.all(jobs);
-      return results.every(Boolean) ? c : null;
     }
 
-    const esriUrl = (name: string) => (x: number, y: number) =>
-      `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${name}/MapServer/tile/${z}/${y}/${x}`;
+    const latest = frames[frames.length - 1].t;
+    setStampText(
+      `${localTime(frame.t)} ${tzAbbr(frame.t)} • frame | latest ${localTime(latest)} ${tzAbbr(latest)} • Dark map`
+    );
+  }, [getActiveFrame]);
 
-    void (async () => {
-      const [base, labels] = await Promise.all([
-        buildLayer(esriUrl('World_Dark_Gray_Base')),
-        buildLayer(esriUrl('World_Dark_Gray_Reference')),
-      ]);
-      if (cancelled) return;
+  const syncTiles = useCallback(
+    (force = false) => {
+      if (awcModeRef.current) return;
+      const cache = tileCacheRef.current;
+      const { width, height } = viewportRef.current;
+      if (!cache || width <= 0 || height <= 0) return;
 
-      const frames: RadarFrame[] = [];
-      for (let i = 12; i >= 0; i--) {
-        if (cancelled) return;
-        const t = new Date(radarStamp - i * 300000);
-        const key = t.toISOString().slice(0, 16).replace(/[-T:]/g, '');
-        const radar = await buildLayer(
-          (x, y) =>
-            `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/ridge::USCOMP-N0Q-${key}/${z}/${x}/${y}.png`
-        );
-        if (cancelled) return;
+      const cam = cameraRef.current;
+      const tileZ = chooseTileZoom(cam.zoom);
+      const range = getVisibleTileRange(cam.lat, cam.lon, cam.zoom, width, height, tileZ, 0);
+      const marginRange = getVisibleTileRange(cam.lat, cam.lon, cam.zoom, width, height, tileZ, 1);
 
-        if (base && radar) {
-          const c = document.createElement('canvas');
-          c.width = W;
-          c.height = H;
-          const ctx = c.getContext('2d');
-          if (!ctx) continue;
+      const frames = radarFramesRef.current;
+      const { frame: activeFrame, index: activeIdx } = getActiveFrame();
+      const activeNotStale =
+        radarValidRef.current &&
+        activeFrame !== null &&
+        Date.now() - activeFrame.t.getTime() <= RADAR_STALE_MS;
 
-          ctx.drawImage(base, 0, 0);
-          ctx.globalAlpha = RADAR_OPACITY;
-          ctx.drawImage(radar, 0, 0);
-          ctx.globalAlpha = 1;
-          if (labels) ctx.drawImage(labels, 0, 0);
+      const framesSig = frames.length ? frames[frames.length - 1].key : 'none';
+      const sig = [
+        tileZ,
+        range.minX,
+        range.maxX,
+        range.minY,
+        range.maxY,
+        activeNotStale ? activeFrame.key : 'stale',
+        framesSig,
+      ].join('|');
 
-          // 1. Range rings around 50R
-          const home = stations.find((s) => s.id === RADAR_AIRPORTS[0].id);
-          if (home) {
-            ctx.strokeStyle = '#b6cadd88';
-            ctx.lineWidth = scale;
-            ctx.setLineDash([4 * scale, 4 * scale]);
-            for (const nm of [25, 50]) {
-              ctx.beginPath();
-              ctx.arc(
-                home.x,
-                home.y,
-                (nm * world) / (21600 * Math.cos((home.lat * Math.PI) / 180)),
-                0,
-                Math.PI * 2
-              );
-              ctx.stroke();
+      if (!force && lastSyncSigRef.current === sig) return;
+      lastSyncSigRef.current = sig;
+
+      const requests: TileRequest[] = [];
+      const pushGrid = (
+        layer: string,
+        r: VisibleTileRange,
+        priority: number,
+        urlBuilder: (x: number, y: number) => string,
+        skipRange?: VisibleTileRange
+      ) => {
+        for (let y = r.minY; y <= r.maxY; y++) {
+          for (let x = r.minX; x <= r.maxX; x++) {
+            if (
+              skipRange &&
+              x >= skipRange.minX &&
+              x <= skipRange.maxX &&
+              y >= skipRange.minY &&
+              y <= skipRange.maxY
+            ) {
+              continue;
             }
-            ctx.setLineDash([]);
+            const wx = wrapTileX(x, tileZ);
+            requests.push({
+              key: tileKey(layer, tileZ, wx, y),
+              layer,
+              z: tileZ,
+              x: wx,
+              y,
+              url: urlBuilder(wx, y),
+              priority,
+            });
           }
-
-          // 2. Wind barbs (skip 50R)
-          for (const s of stations) {
-            if (s.id !== '50R') drawWindBarb(ctx, s.x, s.y, s.m, scale);
-          }
-
-          // 3. Station dots
-          for (const s of stations) {
-            ctx.fillStyle = s.color;
-            ctx.beginPath();
-            ctx.arc(s.x, s.y, 5.5 * scale, 0, Math.PI * 2);
-            ctx.fill();
-          }
-
-          // 4. Station labels
-          ctx.save();
-          ctx.font = `bold ${11 * scale}px sans-serif`;
-          ctx.strokeStyle = '#081827';
-          ctx.lineWidth = 3 * scale;
-          ctx.lineJoin = 'round';
-          for (const s of stations) {
-            const pos = stationLabelPos(s, scale);
-            ctx.textAlign = pos.align;
-            ctx.textBaseline = pos.baseline;
-            ctx.fillStyle = s.color;
-            ctx.strokeText(s.id, pos.x, pos.y);
-            ctx.fillText(s.id, pos.x, pos.y);
-          }
-          ctx.restore();
-
-          frames.push({ c, t });
-          framesRef.current = frames.slice();
         }
+      };
+
+      for (const [layer, service] of [
+        ['base', 'World_Dark_Gray_Base'],
+        ['labels', 'World_Dark_Gray_Reference'],
+      ] as const) {
+        pushGrid(layer, range, 0, (x, y) => esriTileUrl(service, tileZ, x, y));
+        pushGrid(layer, marginRange, 19, (x, y) => esriTileUrl(service, tileZ, x, y), range);
       }
 
-      if (cancelled) return;
-      builtKeyRef.current = requestKey;
-      if (!frames.length) {
-        setStampText('Radar tiles unavailable');
+      if (activeNotStale && activeFrame) {
+        pushGrid(activeFrame.layer, range, 1, (x, y) => radarTileUrl(activeFrame.key, tileZ, x, y));
+
+        // Prefetch remaining radar timestamps in playback order
+        for (let offset = 1; offset < frames.length; offset++) {
+          const f = frames[(activeIdx + offset) % frames.length];
+          if (Date.now() - f.t.getTime() > RADAR_STALE_MS) continue;
+          pushGrid(f.layer, range, 2 + offset, (x, y) => radarTileUrl(f.key, tileZ, x, y));
+        }
+
+        // Prefetch a 1-tile pan ring around the viewport for instant short pans
+        pushGrid(
+          activeFrame.layer,
+          marginRange,
+          20,
+          (x, y) => radarTileUrl(activeFrame.key, tileZ, x, y),
+          range
+        );
       }
-    })();
+
+      cache.syncDesired(requests);
+    },
+    [getActiveFrame]
+  );
+
+  const drawNow = useCallback(() => {
+    const canvas = canvasRef.current;
+    const cache = tileCacheRef.current;
+    const { width, height, dpr } = viewportRef.current;
+    if (!canvas || !cache || width <= 0 || height <= 0 || awcModeRef.current) return;
+
+    const targetW = Math.max(1, Math.round(width * dpr));
+    const targetH = Math.max(1, Math.round(height * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const { frame } = getActiveFrame();
+    const activeRadarLayer =
+      radarValidRef.current && frame && Date.now() - frame.t.getTime() <= RADAR_STALE_MS
+        ? frame.layer
+        : null;
+
+    const cam = cameraRef.current;
+    drawRadarScene({
+      ctx,
+      cache,
+      width,
+      height,
+      dpr,
+      lat: cam.lat,
+      lon: cam.lon,
+      zoom: cam.zoom,
+      activeRadarLayer,
+      data: dataRef.current,
+      nowMs: nowMsRef.current,
+    });
+  }, [getActiveFrame]);
+
+  const scheduleDraw = useCallback(() => {
+    if (drawRafRef.current !== null) return;
+    drawRafRef.current = requestAnimationFrame(() => {
+      drawRafRef.current = null;
+      drawNow();
+    });
+  }, [drawNow]);
+
+  const stopCameraAnim = useCallback(() => {
+    animStateRef.current = null;
+    if (animRafRef.current !== null) {
+      cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = null;
+    }
+  }, []);
+
+  const startCameraAnim = useCallback(
+    (anim: CameraAnim) => {
+      stopCameraAnim();
+      animStateRef.current = anim;
+
+      const step = (now: number) => {
+        const current = animStateRef.current;
+        if (!current) {
+          animRafRef.current = null;
+          return;
+        }
+
+        const { width: W, height: H } = viewportRef.current;
+        if (current.kind === 'inertia') {
+          const dt = Math.min(48, Math.max(0, now - current.lastTime));
+          current.lastTime = now;
+
+          const prevLat = cameraRef.current.lat;
+          const prevLon = cameraRef.current.lon;
+          const next = panCenterByDelta(
+            prevLat,
+            prevLon,
+            cameraRef.current.zoom,
+            current.vx * dt,
+            current.vy * dt
+          );
+          cameraRef.current = { ...cameraRef.current, lat: next.lat, lon: next.lon };
+
+          const decay = Math.exp(-dt / INERTIA_TAU_MS);
+          current.vx *= decay;
+          current.vy *= decay;
+
+          const stalled = next.lat === prevLat && next.lon === prevLon;
+          syncTiles();
+          drawNow();
+
+          if (stalled || Math.hypot(current.vx, current.vy) < INERTIA_MIN_SPEED) {
+            animStateRef.current = null;
+            animRafRef.current = null;
+            return;
+          }
+        } else if (current.kind === 'zoom') {
+          const raw = Math.min(1, (now - current.startTime) / current.durationMs);
+          const eased = easeOutCubic(raw);
+          const curZoom = current.startZoom + (current.targetZoom - current.startZoom) * eased;
+          cameraRef.current = zoomAroundPoint(
+            current.startLat,
+            current.startLon,
+            current.startZoom,
+            curZoom,
+            current.anchorX,
+            current.anchorY,
+            W,
+            H
+          );
+          syncTiles();
+          drawNow();
+
+          if (raw >= 1) {
+            animStateRef.current = null;
+            animRafRef.current = null;
+            if (!autoZoomRef.current) {
+              saveZoomStorage(cameraRef.current.zoom);
+            }
+            return;
+          }
+        } else {
+          const raw = Math.min(1, (now - current.startTime) / current.durationMs);
+          const eased = easeOutCubic(raw);
+          const clamped = clampRadarCenter(
+            current.startLat + (current.targetLat - current.startLat) * eased,
+            current.startLon + (current.targetLon - current.startLon) * eased
+          );
+          cameraRef.current = {
+            lat: clamped.lat,
+            lon: clamped.lon,
+            zoom: clampRadarZoom(
+              current.startZoom + (current.targetZoom - current.startZoom) * eased
+            ),
+          };
+          syncTiles();
+          drawNow();
+
+          if (raw >= 1) {
+            animStateRef.current = null;
+            animRafRef.current = null;
+            if (!autoZoomRef.current) {
+              saveZoomStorage(cameraRef.current.zoom);
+            }
+            return;
+          }
+        }
+
+        animRafRef.current = requestAnimationFrame(step);
+      };
+
+      animRafRef.current = requestAnimationFrame(step);
+    },
+    [drawNow, stopCameraAnim, syncTiles]
+  );
+
+  const zoomBy = useCallback(
+    (delta: number, anchorX?: number, anchorY?: number) => {
+      markActivity();
+      setHoveredHit(null);
+      const { width: W, height: H } = viewportRef.current;
+      const ax = anchorX ?? W / 2;
+      const ay = anchorY ?? H / 2;
+
+      const curAnim = animStateRef.current;
+      const baseZoom = curAnim?.kind === 'zoom' ? curAnim.targetZoom : cameraRef.current.zoom;
+      const targetZoom = clampRadarZoom(baseZoom + delta);
+      autoZoomRef.current = false;
+      scheduleSaveZoom(targetZoom);
+      if (targetZoom === cameraRef.current.zoom) return;
+
+      startCameraAnim({
+        kind: 'zoom',
+        startLat: cameraRef.current.lat,
+        startLon: cameraRef.current.lon,
+        startZoom: cameraRef.current.zoom,
+        targetZoom,
+        anchorX: ax,
+        anchorY: ay,
+        startTime: performance.now(),
+        durationMs: ZOOM_TWEEN_MS,
+      });
+    },
+    [markActivity, scheduleSaveZoom, startCameraAnim]
+  );
+
+  const resetHome = useCallback(() => {
+    markActivity();
+    setHoveredHit(null);
+    autoZoomRef.current = true;
+    clearZoomStorage();
+    const { width, height } = viewportRef.current;
+    startCameraAnim({
+      kind: 'panTo',
+      startLat: cameraRef.current.lat,
+      startLon: cameraRef.current.lon,
+      startZoom: cameraRef.current.zoom,
+      targetLat: FIELD_LAT,
+      targetLon: FIELD_LON,
+      targetZoom: computeDefaultRadarZoom(width, height),
+      startTime: performance.now(),
+      durationMs: HOME_TWEEN_MS,
+    });
+  }, [markActivity, startCameraAnim]);
+
+  // Initialize tile cache, saved zoom, and ResizeObserver
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('radarZoomDefault') === 'auto') {
+        const saved = Number(localStorage.getItem('radarZoom'));
+        if (Number.isFinite(saved) && saved > 0) {
+          cameraRef.current.zoom = clampRadarZoom(saved);
+          autoZoomRef.current = false;
+        } else {
+          autoZoomRef.current = true;
+        }
+      } else {
+        autoZoomRef.current = true;
+        clearZoomStorage();
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+
+    const cache = new RadarTileCache({
+      onTileUpdate: () => {
+        updateStamp();
+        scheduleDraw();
+      },
+    });
+    tileCacheRef.current = cache;
+
+    const rb = boxRef.current;
+    const syncViewportSize = () => {
+      if (!rb) return;
+      const rect = rb.getBoundingClientRect();
+      const width = rect.width;
+      const height = rect.height;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (width > 0 && height > 0) {
+        viewportRef.current = { width, height, dpr };
+        if (autoZoomRef.current && animStateRef.current?.kind !== 'zoom') {
+          const fitted = computeDefaultRadarZoom(width, height);
+          cameraRef.current.zoom = fitted;
+          if (animStateRef.current?.kind === 'panTo') {
+            animStateRef.current.targetZoom = fitted;
+          }
+        }
+        syncTiles(true);
+        drawNow();
+      }
+    };
+
+    syncViewportSize();
+
+    let observer: ResizeObserver | null = null;
+    if (rb && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(syncViewportSize);
+      observer.observe(rb);
+    }
+    window.addEventListener('resize', syncViewportSize);
 
     return () => {
-      cancelled = true;
+      observer?.disconnect();
+      window.removeEventListener('resize', syncViewportSize);
+      stopCameraAnim();
+      if (drawRafRef.current !== null) cancelAnimationFrame(drawRafRef.current);
+      if (saveZoomTimerRef.current) clearTimeout(saveZoomTimerRef.current);
+      cache.destroy();
+      tileCacheRef.current = null;
     };
-  }, [awcMode, radarIsValid, radarStamp, zoom, centerLat, centerLon, metarFetched]);
+  }, [drawNow, scheduleDraw, stopCameraAnim, syncTiles, updateStamp]);
+
+  // Sync tiles & draw immediately when radar timestamp, METAR batch, mode, or expand state changes
+  useEffect(() => {
+    if (awcMode) return;
+    frameIndexRef.current = 0;
+    updateStamp();
+    syncTiles(true);
+    scheduleDraw();
+  }, [awcMode, radarIsValid, radarStamp, metarFetched, expanded, paused, scheduleDraw, syncTiles, updateStamp]);
 
   // 700 ms animation loop
   useEffect(() => {
     const id = setInterval(() => {
-      const frames = framesRef.current;
-      const canvas = canvasRef.current;
-      if (!canvas || !frames.length || awcModeRef.current) return;
-
-      const f = frames[pausedRef.current ? frames.length - 1 : frameIndexRef.current++ % frames.length];
-      if (Date.now() - f.t.getTime() > 5_400_000) {
-        setStampText('Radar stale');
-        return;
+      if (awcModeRef.current) return;
+      const frames = radarFramesRef.current;
+      if (!pausedRef.current && frames.length > 0) {
+        frameIndexRef.current = (frameIndexRef.current + 1) % frames.length;
       }
-
-      if (canvas.width !== f.c.width || canvas.height !== f.c.height) {
-        canvas.width = f.c.width;
-        canvas.height = f.c.height;
-      }
-      canvas.getContext('2d')?.drawImage(f.c, 0, 0);
-      const latest = frames[frames.length - 1].t;
-      setStampText(
-        `${localTime(f.t)} ${tzAbbr(f.t)} • frame | latest ${localTime(latest)} ${tzAbbr(latest)} • Dark map`
-      );
+      updateStamp();
+      syncTiles();
+      scheduleDraw();
     }, 700);
 
     return () => clearInterval(id);
-  }, []);
+  }, [scheduleDraw, syncTiles, updateStamp]);
+
+  // Wheel zoom anchored at cursor (non-passive so scrolling stays inside the radar panel)
+  useEffect(() => {
+    const rb = boxRef.current;
+    if (!rb) return;
+
+    const onWheel = (e: WheelEvent) => {
+      if (awcModeRef.current) return;
+      e.preventDefault();
+      markActivity();
+      stopCameraAnim();
+      setHoveredHit(null);
+
+      const rect = rb.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      const deltaPx =
+        e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 240 : e.deltaY;
+      const zoomStep = Math.max(-0.5, Math.min(0.5, -deltaPx * 0.0025));
+      if (Math.abs(zoomStep) < 1e-4) return;
+
+      const cam = cameraRef.current;
+      const next = zoomAroundPoint(
+        cam.lat,
+        cam.lon,
+        cam.zoom,
+        cam.zoom + zoomStep,
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+        rect.width,
+        rect.height
+      );
+      cameraRef.current = next;
+      autoZoomRef.current = false;
+      syncTiles();
+      scheduleDraw();
+      scheduleSaveZoom(next.zoom);
+    };
+
+    rb.addEventListener('wheel', onWheel, { passive: false });
+    return () => rb.removeEventListener('wheel', onWheel);
+  }, [markActivity, scheduleDraw, scheduleSaveZoom, stopCameraAnim, syncTiles]);
 
   // Global activity tracking & 5-minute idle reset
   useEffect(() => {
@@ -332,17 +690,22 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
     const idleTimer = setInterval(() => {
       if (Date.now() - lastActivityRef.current >= IDLE_RESET_TIMEOUT_MS) {
         lastActivityRef.current = Date.now();
+        stopCameraAnim();
         setAwcMode(false);
         setPaused(false);
-        setCenterLat(FIELD_LAT);
-        setCenterLon(FIELD_LON);
-        setZoom(DEFAULT_ZOOM);
-        try {
-          localStorage.setItem('radarZoom', String(DEFAULT_ZOOM));
-        } catch {
-          // Ignore storage access errors
-        }
+        setHoveredHit(null);
+        autoZoomRef.current = true;
+        clearZoomStorage();
+        const { width, height } = viewportRef.current;
+        cameraRef.current = {
+          lat: FIELD_LAT,
+          lon: FIELD_LON,
+          zoom: computeDefaultRadarZoom(width, height),
+        };
         onCollapseRef.current();
+        updateStamp();
+        syncTiles(true);
+        scheduleDraw();
       }
     }, 1000);
 
@@ -354,7 +717,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
       window.removeEventListener('blur', onBlur);
       clearInterval(idleTimer);
     };
-  }, []);
+  }, [scheduleDraw, stopCameraAnim, syncTiles, updateStamp]);
 
   // Clamp tooltip inside #radarbox bounds
   useLayoutEffect(() => {
@@ -374,52 +737,232 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
     tip.style.top = `${Math.round(Math.max(margin, top))}px`;
   }, [hoveredHit]);
 
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rb = boxRef.current;
+    if (!rb || awcMode) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    markActivity();
+    stopCameraAnim();
+    setHoveredHit(null);
+
+    const rect = rb.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    pointersRef.current.set(e.pointerId, { x, y });
+    velocitySamplesRef.current = [{ t: performance.now(), x, y }];
+    dragDistanceRef.current = 0;
+    wasDraggedRef.current = false;
+
+    rb.style.cursor = 'grabbing';
+    rb.setPointerCapture(e.pointerId);
+  };
+
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rb = boxRef.current;
-    if (!rb) return;
-    if (awcMode || dragStartRef.current) {
+    if (!rb || awcMode) return;
+
+    if (pointersRef.current.has(e.pointerId)) {
+      markActivity();
       setHoveredHit(null);
+
+      const rect = rb.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+
+      if (pointersRef.current.size === 1) {
+        const prev = pointersRef.current.get(e.pointerId)!;
+        const dx = x - prev.x;
+        const dy = y - prev.y;
+        dragDistanceRef.current += Math.hypot(dx, dy);
+        if (dragDistanceRef.current >= 4) wasDraggedRef.current = true;
+        pointersRef.current.set(e.pointerId, { x, y });
+
+        const cam = cameraRef.current;
+        const next = panCenterByDelta(cam.lat, cam.lon, cam.zoom, dx, dy);
+        cameraRef.current = { ...cam, lat: next.lat, lon: next.lon };
+
+        const now = performance.now();
+        const samples = velocitySamplesRef.current;
+        samples.push({ t: now, x, y });
+        while (samples.length > 2 && now - samples[0].t > 90) {
+          samples.shift();
+        }
+
+        syncTiles();
+        scheduleDraw();
+      } else if (pointersRef.current.size === 2) {
+        const entries = Array.from(pointersRef.current.entries());
+        const [idA, ptA] = entries[0];
+        const [, ptB] = entries[1];
+        const prevMidX = (ptA.x + ptB.x) / 2;
+        const prevMidY = (ptA.y + ptB.y) / 2;
+        const prevDist = Math.hypot(ptA.x - ptB.x, ptA.y - ptB.y);
+
+        pointersRef.current.set(e.pointerId, { x, y });
+        const nextA = idA === e.pointerId ? { x, y } : ptA;
+        const nextB = idA === e.pointerId ? ptB : { x, y };
+        const nextMidX = (nextA.x + nextB.x) / 2;
+        const nextMidY = (nextA.y + nextB.y) / 2;
+        const nextDist = Math.hypot(nextA.x - nextB.x, nextA.y - nextB.y);
+
+        let cam = cameraRef.current;
+        const panned = panCenterByDelta(
+          cam.lat,
+          cam.lon,
+          cam.zoom,
+          nextMidX - prevMidX,
+          nextMidY - prevMidY
+        );
+        cam = { ...cam, lat: panned.lat, lon: panned.lon };
+
+        if (prevDist > 8 && nextDist > 8 && rect.width > 0 && rect.height > 0) {
+          const zoomDelta = Math.log2(nextDist / prevDist);
+          cam = zoomAroundPoint(
+            cam.lat,
+            cam.lon,
+            cam.zoom,
+            cam.zoom + zoomDelta,
+            nextMidX,
+            nextMidY,
+            rect.width,
+            rect.height
+          );
+          autoZoomRef.current = false;
+        }
+
+        cameraRef.current = cam;
+        wasDraggedRef.current = true;
+        syncTiles();
+        scheduleDraw();
+      }
       return;
     }
-    const hit = findHoveredStation(rb, e.clientX, e.clientY, zoom, centerLat, centerLon, dataRef.current);
+
+    const cam = cameraRef.current;
+    const hit = findHoveredStation(
+      rb,
+      e.clientX,
+      e.clientY,
+      cam.zoom,
+      cam.lat,
+      cam.lon,
+      dataRef.current,
+      nowMsRef.current
+    );
     rb.style.cursor = hit ? 'pointer' : '';
     setHoveredHit(hit);
   };
 
+  const finishPointer = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const rb = boxRef.current;
+    if (!rb) return;
+    if (rb.hasPointerCapture?.(e.pointerId)) {
+      rb.releasePointerCapture(e.pointerId);
+    }
+
+    if (!pointersRef.current.has(e.pointerId)) return;
+    const wasSingle = pointersRef.current.size === 1;
+    pointersRef.current.delete(e.pointerId);
+
+    if (pointersRef.current.size === 0) {
+      rb.style.cursor = '';
+      if (!autoZoomRef.current) {
+        saveZoomStorage(cameraRef.current.zoom);
+      }
+
+      if (!cancelled && wasSingle && wasDraggedRef.current) {
+        const samples = velocitySamplesRef.current;
+        const now = performance.now();
+        if (samples.length >= 2 && now - samples[samples.length - 1].t < 60) {
+          const first = samples[0];
+          const last = samples[samples.length - 1];
+          const dt = last.t - first.t;
+          if (dt > 8) {
+            const vx = (last.x - first.x) / dt;
+            const vy = (last.y - first.y) / dt;
+            if (Math.hypot(vx, vy) > 0.08) {
+              startCameraAnim({ kind: 'inertia', vx, vy, lastTime: now });
+            }
+          }
+        }
+      } else if (!cancelled && !wasDraggedRef.current) {
+        const cam = cameraRef.current;
+        const hit = findHoveredStation(
+          rb,
+          e.clientX,
+          e.clientY,
+          cam.zoom,
+          cam.lat,
+          cam.lon,
+          dataRef.current,
+          nowMsRef.current
+        );
+        rb.style.cursor = hit ? 'pointer' : '';
+        setHoveredHit(hit);
+      }
+
+      velocitySamplesRef.current = [];
+    } else if (pointersRef.current.size === 1) {
+      velocitySamplesRef.current = [];
+    }
+  };
+
   const handlePointerLeave = () => {
+    if (pointersRef.current.size > 0) return;
     if (boxRef.current) boxRef.current.style.cursor = '';
     setHoveredHit(null);
   };
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const rb = boxRef.current;
-    if (!rb || awcMode) return;
-    setHoveredHit(null);
-    rb.style.cursor = 'grabbing';
-    rb.setPointerCapture(e.pointerId);
-    dragStartRef.current = { x: e.clientX, y: e.clientY };
+    if (!rb || awcMode || wasDraggedRef.current) return;
+    const rect = rb.getBoundingClientRect();
+    zoomBy(1, e.clientX - rect.left, e.clientY - rect.top);
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const rb = boxRef.current;
-    if (!rb) return;
-    rb.style.cursor = '';
-    const start = dragStartRef.current;
-    dragStartRef.current = null;
-    if (!start) return;
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (awcMode || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    const step = 90;
+    let dx = 0;
+    let dy = 0;
+    if (e.key === 'ArrowLeft') dx = step;
+    else if (e.key === 'ArrowRight') dx = -step;
+    else if (e.key === 'ArrowUp') dy = step;
+    else if (e.key === 'ArrowDown') dy = -step;
+    else if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      zoomBy(1);
+      return;
+    } else if (e.key === '-' || e.key === '_') {
+      e.preventDefault();
+      zoomBy(-1);
+      return;
+    } else if (e.key === '0' || e.key === 'Home') {
+      e.preventDefault();
+      resetHome();
+      return;
+    } else {
+      return;
+    }
 
-    const dx = ((e.clientX - start.x) * 384) / rb.clientWidth;
-    const dy = ((e.clientY - start.y) * 284) / rb.clientHeight;
-    if (Math.hypot(dx, dy) < 4) return;
-
+    e.preventDefault();
     markActivity();
-    setCenterLon((prev) => Math.max(-125, Math.min(-65, prev - (dx * 360) / (256 * 2 ** zoom))));
-    setCenterLat((prev) =>
-      Math.max(
-        20,
-        Math.min(50, prev + (dy * 360 * Math.cos((prev * Math.PI) / 180)) / (256 * 2 ** zoom))
-      )
-    );
+    stopCameraAnim();
+    setHoveredHit(null);
+    const cam = cameraRef.current;
+    const target = panCenterByDelta(cam.lat, cam.lon, cam.zoom, dx, dy);
+    startCameraAnim({
+      kind: 'panTo',
+      startLat: cam.lat,
+      startLon: cam.lon,
+      startZoom: cam.zoom,
+      targetLat: target.lat,
+      targetLon: target.lon,
+      targetZoom: cam.zoom,
+      startTime: performance.now(),
+      durationMs: 140,
+    });
   };
 
   return (
@@ -441,10 +984,10 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
         </a>
         {!awcMode && (
           <>
-            <button type="button" onClick={() => updateZoom(-1)}>
+            <button type="button" onClick={() => zoomBy(-1)}>
               −
             </button>
-            <button type="button" onClick={() => updateZoom(1)}>
+            <button type="button" onClick={() => zoomBy(1)}>
               +
             </button>
             <button type="button" onClick={resetHome}>
@@ -477,11 +1020,16 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
       <div
         id="radarbox"
         ref={boxRef}
+        tabIndex={awcMode ? -1 : 0}
+        aria-label="Interactive regional weather radar"
         className={awcMode ? 'awc' : undefined}
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
         onPointerDown={handlePointerDown}
-        onPointerUp={handlePointerUp}
+        onPointerUp={(e) => finishPointer(e, false)}
+        onPointerCancel={(e) => finishPointer(e, true)}
+        onDoubleClick={handleDoubleClick}
+        onKeyDown={handleKeyDown}
       >
         <canvas ref={canvasRef} width={384} height={284} />
         {awcMode && <iframe src={AWC_URL} title="Aviation Weather Center GFA" />}

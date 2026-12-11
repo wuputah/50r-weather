@@ -1,4 +1,4 @@
-import { RADAR_AIRPORTS } from '~/config/station';
+import { FIELD_LAT, RADAR_AIRPORTS } from '~/config/station';
 import { flightCat } from '~/lib/aviation';
 import { fresh, num } from '~/lib/time';
 import type { FlightCategory, MetarObservation, WeatherCache } from '~/types/weather';
@@ -216,13 +216,204 @@ const CAT_COLORS: Partial<Record<FlightCategory, string>> = {
   LIFR: '#e040fb',
 };
 
+export const DEFAULT_RADAR_ZOOM = 9;
+export const DEFAULT_RING_RADIUS_NM = 50;
+export const DEFAULT_RING_FILL_RATIO = 0.84;
+export const MIN_RADAR_ZOOM = 6;
+export const MAX_RADAR_ZOOM = 12;
+export const MIN_TILE_ZOOM = 6;
+export const MAX_TILE_ZOOM = 12;
+export const MIN_RADAR_LAT = 20;
+export const MAX_RADAR_LAT = 50;
+export const MIN_RADAR_LON = -125;
+export const MAX_RADAR_LON = -65;
+
+const MAX_MERCATOR_LAT = 85.05112878;
+
+export function clampRadarZoom(z: number): number {
+  return Math.max(MIN_RADAR_ZOOM, Math.min(MAX_RADAR_ZOOM, z));
+}
+
+export function clampRadarCenter(lat: number, lon: number): { lat: number; lon: number } {
+  return {
+    lat: Math.max(MIN_RADAR_LAT, Math.min(MAX_RADAR_LAT, lat)),
+    lon: Math.max(MIN_RADAR_LON, Math.min(MAX_RADAR_LON, lon)),
+  };
+}
+
+export function lonToWorldX(lon: number, world: number): number {
+  return ((lon + 180) / 360) * world;
+}
+
+export function latToWorldY(lat: number, world: number): number {
+  const clamped = Math.max(-MAX_MERCATOR_LAT, Math.min(MAX_MERCATOR_LAT, lat));
+  return ((1 - Math.asinh(Math.tan((clamped * Math.PI) / 180)) / Math.PI) / 2) * world;
+}
+
+export function worldXToLon(wx: number, world: number): number {
+  return (wx / world) * 360 - 180;
+}
+
+export function worldYToLat(wy: number, world: number): number {
+  return (Math.atan(Math.sinh(Math.PI * (1 - (2 * wy) / world))) * 180) / Math.PI;
+}
+
+export function panCenterByDelta(
+  centerLat: number,
+  centerLon: number,
+  zoom: number,
+  dxPx: number,
+  dyPx: number
+): { lat: number; lon: number } {
+  const world = 256 * 2 ** zoom;
+  const nextWx = lonToWorldX(centerLon, world) - dxPx;
+  const nextWy = latToWorldY(centerLat, world) - dyPx;
+  return clampRadarCenter(worldYToLat(nextWy, world), worldXToLon(nextWx, world));
+}
+
+export function zoomAroundPoint(
+  centerLat: number,
+  centerLon: number,
+  zoom: number,
+  targetZoom: number,
+  cursorX: number,
+  cursorY: number,
+  viewportW: number,
+  viewportH: number
+): { lat: number; lon: number; zoom: number } {
+  const nextZoom = clampRadarZoom(targetZoom);
+  if (nextZoom === zoom || viewportW <= 0 || viewportH <= 0) {
+    return { lat: centerLat, lon: centerLon, zoom: nextZoom };
+  }
+
+  const worldBefore = 256 * 2 ** zoom;
+  const worldAfter = 256 * 2 ** nextZoom;
+  const ratio = worldAfter / worldBefore;
+  const cursorWxBefore = lonToWorldX(centerLon, worldBefore) - viewportW / 2 + cursorX;
+  const cursorWyBefore = latToWorldY(centerLat, worldBefore) - viewportH / 2 + cursorY;
+  const centerWxAfter = cursorWxBefore * ratio + viewportW / 2 - cursorX;
+  const centerWyAfter = cursorWyBefore * ratio + viewportH / 2 - cursorY;
+  const clamped = clampRadarCenter(
+    worldYToLat(centerWyAfter, worldAfter),
+    worldXToLon(centerWxAfter, worldAfter)
+  );
+  return { ...clamped, zoom: nextZoom };
+}
+
+export function chooseTileZoom(zoom: number): number {
+  return Math.max(MIN_TILE_ZOOM, Math.min(MAX_TILE_ZOOM, Math.round(zoom)));
+}
+
+export interface VisibleTileRange {
+  tileZ: number;
+  tileSizePx: number;
+  leftPx: number;
+  topPx: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+export function getVisibleTileRange(
+  centerLat: number,
+  centerLon: number,
+  zoom: number,
+  viewportW: number,
+  viewportH: number,
+  tileZ = chooseTileZoom(zoom),
+  marginTiles = 0
+): VisibleTileRange {
+  const world = 256 * 2 ** zoom;
+  const leftPx = lonToWorldX(centerLon, world) - viewportW / 2;
+  const topPx = latToWorldY(centerLat, world) - viewportH / 2;
+  const tileSizePx = 256 * 2 ** (zoom - tileZ);
+  const numTiles = 2 ** tileZ;
+
+  const minX = Math.floor(leftPx / tileSizePx) - marginTiles;
+  const maxX = Math.floor((leftPx + Math.max(1, viewportW) - 1) / tileSizePx) + marginTiles;
+  const minY = Math.max(0, Math.floor(topPx / tileSizePx) - marginTiles);
+  const maxY = Math.min(
+    numTiles - 1,
+    Math.floor((topPx + Math.max(1, viewportH) - 1) / tileSizePx) + marginTiles
+  );
+
+  return { tileZ, tileSizePx, leftPx, topPx, minX, maxX, minY, maxY };
+}
+
+export function computeDefaultRadarZoom(
+  viewportW: number,
+  viewportH: number,
+  centerLat = FIELD_LAT
+): number {
+  const minDim = Math.min(viewportW, viewportH);
+  if (minDim <= 0) return DEFAULT_RADAR_ZOOM;
+  const targetDiameterPx = minDim * DEFAULT_RING_FILL_RATIO;
+  const ringNmDiameter = DEFAULT_RING_RADIUS_NM * 2;
+  const worldForRing =
+    (targetDiameterPx * 21600 * Math.cos((centerLat * Math.PI) / 180)) / ringNmDiameter;
+  return clampRadarZoom(Math.log2(worldForRing / 256));
+}
+
+export function computeRadarVectorScale(viewportW: number, viewportH: number): number {
+  if (viewportW <= 0 || viewportH <= 0) return 1;
+  return Math.max(0.85, Math.min(2, Math.min(viewportW / 440, viewportH / 330)));
+}
+
+function buildProjectedStations(
+  world: number,
+  left: number,
+  top: number,
+  data: WeatherCache,
+  nowMs: number
+): ProjectedStation[] {
+  const metars = fresh(data, 'metar', 1800, nowMs) || [];
+  const nowSec = nowMs / 1000;
+
+  return RADAR_AIRPORTS.map(({ id, lat: sLat, lon: sLon, metarId }) => {
+    const x = lonToWorldX(sLon, world) - left;
+    const y = latToWorldY(sLat, world) - top;
+    const m = metars
+      .filter((r) => r.icaoId === metarId && nowSec - r.obsTime < 5400)
+      .sort((a, b) => b.obsTime - a.obsTime)[0];
+    const cat = flightCat(m);
+    const color = id === '50R' ? '#ffdc83' : CAT_COLORS[cat] || '#aab5bf';
+    return { id, lat: sLat, x, y, m, cat, color };
+  });
+}
+
+export function projectViewport(
+  zoom: number,
+  lat: number,
+  lon: number,
+  viewportW: number,
+  viewportH: number,
+  data: WeatherCache,
+  nowMs = Date.now()
+): {
+  W: number;
+  H: number;
+  world: number;
+  left: number;
+  top: number;
+  stations: ProjectedStation[];
+} {
+  const world = 256 * 2 ** zoom;
+  const left = lonToWorldX(lon, world) - viewportW / 2;
+  const top = latToWorldY(lat, world) - viewportH / 2;
+  const stations = buildProjectedStations(world, left, top, data, nowMs);
+  return { W: viewportW, H: viewportH, world, left, top, stations };
+}
+
 export function projectMap(
   zoomLevel: number,
   lat: number,
   lon: number,
   scale: number,
   data: WeatherCache,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  viewportW = 384,
+  viewportH = 284
 ): {
   z: number;
   W: number;
@@ -233,26 +424,12 @@ export function projectMap(
   stations: ProjectedStation[];
 } {
   const z = zoomLevel + (scale === 2 ? 1 : 0);
-  const W = 384 * scale;
-  const H = 284 * scale;
+  const W = viewportW * scale;
+  const H = viewportH * scale;
   const world = 256 * 2 ** z;
-  const px = ((lon + 180) / 360) * world;
-  const py = ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * world;
-  const left = px - W / 2;
-  const top = py - H / 2;
-  const metars = fresh(data, 'metar', 1800, nowMs) || [];
-  const nowSec = nowMs / 1000;
-
-  const stations: ProjectedStation[] = RADAR_AIRPORTS.map(({ id, lat: sLat, lon: sLon, metarId }) => {
-    const x = ((sLon + 180) / 360) * world - left;
-    const y = ((1 - Math.asinh(Math.tan((sLat * Math.PI) / 180)) / Math.PI) / 2) * world - top;
-    const m = metars
-      .filter((r) => r.icaoId === metarId && nowSec - r.obsTime < 5400)
-      .sort((a, b) => b.obsTime - a.obsTime)[0];
-    const cat = flightCat(m);
-    const color = id === '50R' ? '#ffdc83' : CAT_COLORS[cat] || '#aab5bf';
-    return { id, lat: sLat, x, y, m, cat, color };
-  });
+  const left = lonToWorldX(lon, world) - W / 2;
+  const top = latToWorldY(lat, world) - H / 2;
+  const stations = buildProjectedStations(world, left, top, data, nowMs);
 
   return { z, W, H, world, left, top, stations };
 }
@@ -264,28 +441,6 @@ export interface HoveredStationHit {
   rect: DOMRect;
 }
 
-export function radarBoxGeometry(rb: HTMLElement): {
-  rect: DOMRect;
-  drawW: number;
-  drawH: number;
-  offsetX: number;
-  offsetY: number;
-} | null {
-  const rect = rb.getBoundingClientRect();
-  if (!rect.width || !rect.height) return null;
-  const mapAspect = 384 / 284;
-  const boxAspect = rect.width / rect.height;
-  const drawW = boxAspect > mapAspect ? rect.height * mapAspect : rect.width;
-  const drawH = boxAspect > mapAspect ? rect.height : rect.width / mapAspect;
-  return {
-    rect,
-    drawW,
-    drawH,
-    offsetX: (rect.width - drawW) / 2,
-    offsetY: (rect.height - drawH) / 2,
-  };
-}
-
 export function findHoveredStation(
   rb: HTMLElement,
   clientX: number,
@@ -293,28 +448,38 @@ export function findHoveredStation(
   zoom: number,
   centerLat: number,
   centerLon: number,
-  data: WeatherCache
+  data: WeatherCache,
+  nowMs = Date.now()
 ): HoveredStationHit | null {
-  const geom = radarBoxGeometry(rb);
-  if (!geom) return null;
-  const { rect, drawW, drawH, offsetX, offsetY } = geom;
+  const rect = rb.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
   const cursorX = clientX - rect.left;
   const cursorY = clientY - rect.top;
-  const { stations } = projectMap(zoom, centerLat, centerLon, 1, data);
+  const vectorScale = computeRadarVectorScale(rect.width, rect.height);
+  const { stations } = projectViewport(zoom, centerLat, centerLon, rect.width, rect.height, data, nowMs);
+
+  const dotHitRadius = Math.max(16, 12 * vectorScale);
+  const labelSpan = 42 * vectorScale;
+  const labelHalfH = Math.max(10, 8 * vectorScale);
 
   let best: HoveredStationHit | null = null;
   let bestScore = Infinity;
   for (const s of stations) {
-    const boxX = offsetX + (s.x / 384) * drawW;
-    const boxY = offsetY + (s.y / 284) * drawH;
+    const boxX = s.x;
+    const boxY = s.y;
     const dotDist = Math.hypot(cursorX - boxX, cursorY - boxY);
-    const pos = stationLabelPos(s, 1);
-    const labelLeft = pos.align === 'right' ? offsetX + ((s.x - 42) / 384) * drawW : boxX;
-    const labelRight = pos.align === 'right' ? boxX : offsetX + ((s.x + 42) / 384) * drawW;
-    const labelY = offsetY + ((pos.y - 4) / 284) * drawH;
+    const pos = stationLabelPos(s, vectorScale);
+    const labelLeft = pos.align === 'right' ? s.x - labelSpan : boxX;
+    const labelRight = pos.align === 'right' ? boxX : s.x + labelSpan;
+    const labelY = pos.y - 4 * vectorScale;
     const inLabel =
-      cursorX >= labelLeft && cursorX <= labelRight && Math.abs(cursorY - labelY) <= 10;
-    const score = dotDist <= 18 ? dotDist : inLabel ? Math.abs(cursorY - labelY) + 18 : Infinity;
+      cursorX >= labelLeft && cursorX <= labelRight && Math.abs(cursorY - labelY) <= labelHalfH;
+    const score =
+      dotDist <= dotHitRadius
+        ? dotDist
+        : inLabel
+          ? Math.abs(cursorY - labelY) + dotHitRadius
+          : Infinity;
     if (score < bestScore) {
       bestScore = score;
       best = { s, boxX, boxY, rect };

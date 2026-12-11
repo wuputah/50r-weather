@@ -624,15 +624,22 @@ header:hover #controls,
   overflow: hidden;
   background: #172735;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   cursor: grab;
+}
+
+#radarbox:focus-visible {
+  outline: 1px solid #55748a;
+  outline-offset: -1px;
 }
 
 #radarbox canvas {
   position: absolute;
   inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
 }
 
 #radarbox iframe {
