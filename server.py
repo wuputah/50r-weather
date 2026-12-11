@@ -106,8 +106,8 @@ def refresh_one(k, url):
                 cache[k] = {'data': data, 'fetched': time.time()}
 
             delay = {
-                'metar': 60,
-                'taf': 300,
+                'metar': 300,
+                'taf': 600,
                 'radar': 300,
                 'sigmet': 300,
                 'airmet': 300,

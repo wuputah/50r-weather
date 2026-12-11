@@ -63,7 +63,7 @@ h2 {
   text-transform: uppercase;
   letter-spacing: .1em;
   color: #b8d3e9;
-  margin: .2em 0 .6em;
+  margin: 0 0 .4em;
 }
 
 .grid {
@@ -93,6 +93,7 @@ section {
 .tile h2 {
   letter-spacing: .04em;
   font-size: .85em;
+  margin: 0 0 .35em;
 }
 
 .value {
@@ -105,6 +106,7 @@ section {
   font-size: 1.85em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  margin: .1em 0;
 }
 
 .tile small {
@@ -115,7 +117,7 @@ section {
 }
 
 .tile small + small {
-  margin-top: .18em;
+  margin-top: .15em;
 }
 
 .cloudtile {
@@ -127,7 +129,7 @@ section {
   display: flex;
   flex-direction: column;
   gap: .22em;
-  margin: .15em 0;
+  margin: 0;
   min-height: 0;
   overflow: hidden;
 }
@@ -198,15 +200,6 @@ section {
 .tilestack .tile {
   flex: 1;
   min-height: 0;
-  padding: .35em .42em;
-}
-
-.tilestack .tile h2 {
-  margin: 0 0 .2em;
-}
-
-.tilestack .tile .value {
-  margin: .08em 0;
 }
 
 .tilestack.compact-top .tile:first-child {
@@ -549,7 +542,7 @@ header:hover #controls,
 
 .advisory h2 {
   display: inline;
-  margin-right: 1em;
+  margin: 0 1em 0 0;
 }
 
 .advisory .sigmet {
@@ -571,7 +564,6 @@ header:hover #controls,
 }
 
 .bottomreports h2 {
-  margin: .35em 0;
   font-size: .82em;
 }
 
@@ -594,10 +586,6 @@ header:hover #controls,
 
 .bottomreports td {
   padding: .2em .08em;
-}
-
-.reportbox h2 {
-  margin-top: .4em;
 }
 
 .reportbox pre {
