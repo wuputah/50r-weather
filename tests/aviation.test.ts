@@ -1,17 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FORECAST_DISPLAY_HOURS,
+  FORECAST_LOAD_HOURS,
   buildForecastModel,
   computeAloftRows,
   computeRunwayCards,
   condensationAltitude,
   densityAltitude,
   flightCat,
+  forecastRowsFromColumns,
   formatWindReadout,
   freezingAltitude,
+  loadForecastColumns,
+  nextWholeHourMs,
   parseClouds,
   selectPrimaryMetar,
   trend,
 } from '~/lib/aviation';
+import { getMockWeather } from '~/lib/mock';
 import { getSolarTimes } from '~/lib/solar';
 import { decodeWeather, decodeWxToken } from '~/lib/wxDecode';
 import type { MetarObservation, WeatherCache } from '~/types/weather';
@@ -169,6 +175,52 @@ describe('NWS forecast, GFS winds aloft, weather decode, solar', () => {
     expect(rows![5].cells[0]).toEqual({ text: '50%', className: 'precip' });
     expect(rows![6].cells[0]).toEqual({ text: '25%', className: 'thunder' });
     expect(rows![8].cells[0]).toEqual({ text: 'VFR', className: 'vfr' });
+  });
+
+  it('loads 7 hours of forecast so top-of-hour rollover already has the next 6th hour', () => {
+    const fetchNowMs = Date.UTC(2026, 11, 11, 17, 15, 0);
+    const startIso = new Date(nextWholeHourMs(fetchNowMs)).toISOString(); // 18:00Z
+    const cache: WeatherCache = {
+      grid: {
+        fetched: fetchNowMs / 1000,
+        data: {
+          properties: {
+            ceilingHeight: { values: [{ validTime: `${startIso}/PT7H`, value: -1 }] },
+            visibility: { values: [{ validTime: `${startIso}/PT7H`, value: 16093.44 }] },
+            windDirection: { values: [{ validTime: `${startIso}/PT7H`, value: 180 }] },
+            windSpeed: { values: [{ validTime: `${startIso}/PT7H`, value: 18.52 }] },
+            windGust: { values: [] },
+            probabilityOfPrecipitation: { values: [{ validTime: `${startIso}/PT7H`, value: 10 }] },
+            probabilityOfThunder: { values: [{ validTime: `${startIso}/PT7H`, value: 0 }] },
+            temperature: { values: [{ validTime: `${startIso}/PT7H`, value: 20 }] },
+          },
+        },
+      },
+    };
+
+    expect(FORECAST_LOAD_HOURS).toBe(7);
+    expect(FORECAST_DISPLAY_HOURS).toBe(6);
+
+    const loaded = loadForecastColumns(cache, fetchNowMs);
+    expect(loaded).toHaveLength(7);
+    expect(loaded![0].timestampMs).toBe(Date.UTC(2026, 11, 11, 18, 0, 0));
+    expect(loaded![6].timestampMs).toBe(Date.UTC(2026, 11, 12, 0, 0, 0));
+
+    // When top of the hour (18:00Z) arrives, next 6 hours shift to 19:00Z..00:00Z from the 7-hour buffer
+    const topOfHourMs = Date.UTC(2026, 11, 11, 18, 0, 0);
+    const rolledRows = forecastRowsFromColumns(loaded, nextWholeHourMs(topOfHourMs));
+    expect(rolledRows).not.toBeNull();
+    expect(rolledRows![0].cells).toHaveLength(6);
+    expect(rolledRows![1].cells[5]).toEqual({ text: 'None', className: 'vfr' });
+
+    // All mock scenarios also supply 7 hours so top-of-hour rollover stays populated
+    for (const scenario of ['ifr', 'gusty', 'storm'] as const) {
+      const mockCache = getMockWeather(scenario, fetchNowMs)!;
+      const mockLoaded = loadForecastColumns(mockCache, fetchNowMs);
+      expect(mockLoaded).toHaveLength(7);
+      const mockRolled = forecastRowsFromColumns(mockLoaded, nextWholeHourMs(topOfHourMs));
+      expect(mockRolled?.[8].cells[5].text).not.toBe('—');
+    }
   });
 
   it('interpolates GFS winds aloft using u/v vectors across 350°/010°', () => {

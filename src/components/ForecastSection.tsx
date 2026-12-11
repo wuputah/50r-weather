@@ -1,13 +1,35 @@
-import { buildForecastModel } from '~/lib/aviation';
+import { useMemo } from 'react';
+import {
+  FORECAST_DISPLAY_HOURS,
+  FORECAST_LOAD_HOURS,
+  forecastRowsFromColumns,
+  loadForecastColumns,
+  nextWholeHourMs,
+} from '~/lib/aviation';
 import type { WeatherCache } from '~/types/weather';
 
 interface ForecastSectionProps {
   data: WeatherCache;
   nowMs: number;
+  anchorNowMs?: number;
 }
 
-export function ForecastSection({ data, nowMs }: ForecastSectionProps) {
-  const rows = buildForecastModel(data, nowMs);
+export function ForecastSection({ data, nowMs, anchorNowMs = nowMs }: ForecastSectionProps) {
+  const startHourMs = nextWholeHourMs(anchorNowMs);
+  const gridEntry = data.grid;
+
+  // Load 7 hours ahead so top-of-hour rollover already has the next 6th column buffered.
+  const loadedColumns = useMemo(
+    () => loadForecastColumns(data, nowMs, FORECAST_LOAD_HOURS, nowMs),
+    [data, gridEntry, nowMs]
+  );
+
+  const rows = useMemo(() => {
+    const fromBuffer = forecastRowsFromColumns(loadedColumns, startHourMs, FORECAST_DISPLAY_HOURS);
+    if (fromBuffer) return fromBuffer;
+    const fallbackCols = loadForecastColumns(data, nowMs, FORECAST_DISPLAY_HOURS, anchorNowMs);
+    return forecastRowsFromColumns(fallbackCols, startHourMs, FORECAST_DISPLAY_HOURS);
+  }, [loadedColumns, startHourMs, data, nowMs, anchorNowMs]);
 
   return (
     <section>

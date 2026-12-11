@@ -79,7 +79,7 @@ interface MockScenario {
 }
 
 function makeGrid(hours: MockGridHour[], nowMs: number): NwsGridData {
-  const baseHour = Math.ceil(nowMs / 3600000) * 3600000;
+  const baseHour = (Math.floor(nowMs / 3600000) + 1) * 3600000;
   const series = (pick: (h: MockGridHour) => number | null) => ({
     values: hours.map((h, i) => ({
       validTime: new Date(baseHour + i * 3600000).toISOString() + '/PT1H',
@@ -266,6 +266,7 @@ const SCENARIOS: Record<string, MockScenario> = {
       { ceilFt: 1500, visSm: 5.0, wdir: 30, wspd: 8, wgst: null, pop: 20, thunder: 0, tempC: 8 },
       { ceilFt: 2400, visSm: 7.0, wdir: 20, wspd: 9, wgst: null, pop: 10, thunder: 0, tempC: 8 },
       { ceilFt: 3500, visSm: 10.0, wdir: 10, wspd: 10, wgst: null, pop: 5, thunder: 0, tempC: 9 },
+      { ceilFt: 4500, visSm: 10.0, wdir: 360, wspd: 9, wgst: null, pop: 5, thunder: 0, tempC: 10 },
     ],
     aloft: {
       1000: [40, 12, 9],
@@ -320,6 +321,7 @@ const SCENARIOS: Record<string, MockScenario> = {
       { ceilFt: -1, visSm: 10, wdir: 290, wspd: 17, wgst: 26, pop: 0, thunder: 0, tempC: 18 },
       { ceilFt: -1, visSm: 10, wdir: 300, wspd: 15, wgst: 23, pop: 0, thunder: 0, tempC: 16 },
       { ceilFt: -1, visSm: 10, wdir: 310, wspd: 13, wgst: null, pop: 0, thunder: 0, tempC: 15 },
+      { ceilFt: -1, visSm: 10, wdir: 320, wspd: 11, wgst: null, pop: 0, thunder: 0, tempC: 14 },
     ],
     aloft: {
       1000: [270, 25, 22],
@@ -377,6 +379,7 @@ const SCENARIOS: Record<string, MockScenario> = {
       { ceilFt: 2800, visSm: 6.0, wdir: 270, wspd: 14, wgst: null, pop: 25, thunder: 10, tempC: 18 },
       { ceilFt: 4500, visSm: 10.0, wdir: 290, wspd: 12, wgst: null, pop: 10, thunder: 0, tempC: 17 },
       { ceilFt: -1, visSm: 10.0, wdir: 300, wspd: 10, wgst: null, pop: 5, thunder: 0, tempC: 16 },
+      { ceilFt: -1, visSm: 10.0, wdir: 310, wspd: 9, wgst: null, pop: 0, thunder: 0, tempC: 15 },
     ],
     aloft: {
       1000: [190, 22, 20],

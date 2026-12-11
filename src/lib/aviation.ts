@@ -218,6 +218,13 @@ export function computeRunwayCards(m: MetarObservation | null | undefined): {
   return { cards, calmOrVariable };
 }
 
+export const FORECAST_LOAD_HOURS = 7;
+export const FORECAST_DISPLAY_HOURS = 6;
+
+export function nextWholeHourMs(nowMs = Date.now()): number {
+  return (Math.floor(nowMs / 3600000) + 1) * 3600000;
+}
+
 export interface ForecastCell {
   text: string;
   className?: string;
@@ -228,7 +235,18 @@ export interface ForecastRow {
   cells: ForecastCell[];
 }
 
-export function buildForecastModel(data: WeatherCache, nowMs = Date.now()): ForecastRow[] | null {
+export interface ForecastColumn {
+  timestampMs: number;
+  zoneAbbr: 'CST' | 'CDT';
+  cells: ForecastCell[];
+}
+
+export function loadForecastColumns(
+  data: WeatherCache,
+  nowMs = Date.now(),
+  hours = FORECAST_LOAD_HOURS,
+  anchorMs = nowMs
+): ForecastColumn[] | null {
   const g = fresh(data, 'grid', 3600, nowMs)?.properties;
   if (!g) return null;
 
@@ -247,16 +265,12 @@ export function buildForecastModel(data: WeatherCache, nowMs = Date.now()): Fore
     return null;
   }
 
-  const baseHour = Math.ceil(nowMs / 3600000) * 3600000;
-  const zoneLabel = [
-    ...new Set(Array.from({ length: 6 }, (_, i) => tzAbbr(baseHour + i * 3600000))),
-  ].join('/');
-
+  const baseHour = nextWholeHourMs(anchorMs);
   const cat = (x: number | null, limits: [number, number, number]) =>
     !num(x) ? '' : x < limits[0] ? 'lifr' : x < limits[1] ? 'ifr' : x <= limits[2] ? 'mvfr' : 'vfr';
   const rank = ['vfr', 'mvfr', 'ifr', 'lifr'] as const;
 
-  const hourlyCells: ForecastCell[][] = Array.from({ length: 6 }, (_, i) => {
+  return Array.from({ length: hours }, (_, i) => {
     const t = baseHour + i * 3600000;
     const c = at('ceilingHeight', t);
     const v = at('visibility', t);
@@ -288,22 +302,39 @@ export function buildForecastModel(data: WeatherCache, nowMs = Date.now()): Fore
           ]
         : '';
 
-    return [
-      { text: localTime(t) },
-      {
-        text: noCeiling ? 'None' : num(cf) ? `${Math.round(cf / 100) * 100} ft` : '—',
-        className: cc,
-      },
-      { text: num(vs) ? vs.toFixed(1) : '—', className: vc },
-      { text: windDir },
-      { text: windSpeed },
-      { text: fmt(pop, '%'), className: num(pop) && pop >= 40 ? 'precip' : '' },
-      { text: fmt(th, '%'), className: num(th) && th >= 20 ? 'thunder' : '' },
-      { text: fmt(temp, '°C') },
-      { text: fc ? fc.toUpperCase() : '—', className: fc },
-    ];
+    return {
+      timestampMs: t,
+      zoneAbbr: tzAbbr(t),
+      cells: [
+        { text: localTime(t) },
+        {
+          text: noCeiling ? 'None' : num(cf) ? `${Math.round(cf / 100) * 100} ft` : '—',
+          className: cc,
+        },
+        { text: num(vs) ? vs.toFixed(1) : '—', className: vc },
+        { text: windDir },
+        { text: windSpeed },
+        { text: fmt(pop, '%'), className: num(pop) && pop >= 40 ? 'precip' : '' },
+        { text: fmt(th, '%'), className: num(th) && th >= 20 ? 'thunder' : '' },
+        { text: fmt(temp, '°C') },
+        { text: fc ? fc.toUpperCase() : '—', className: fc },
+      ],
+    };
   });
+}
 
+export function forecastRowsFromColumns(
+  columns: ForecastColumn[] | null,
+  startHourMs: number,
+  displayHours = FORECAST_DISPLAY_HOURS
+): ForecastRow[] | null {
+  if (!columns || !columns.length) return null;
+  const startIdx = columns.findIndex((col) => col.timestampMs >= startHourMs);
+  if (startIdx < 0) return null;
+  const visible = columns.slice(startIdx, startIdx + displayHours);
+  if (visible.length < displayHours) return null;
+
+  const zoneLabel = [...new Set(visible.map((col) => col.zoneAbbr))].join('/');
   const labels = [
     zoneLabel,
     'Ceiling AGL',
@@ -318,8 +349,22 @@ export function buildForecastModel(data: WeatherCache, nowMs = Date.now()): Fore
 
   return labels.map((label, j) => ({
     label,
-    cells: hourlyCells.map((col) => col[j]),
+    cells: visible.map((col) => col.cells[j]),
   }));
+}
+
+export function buildForecastModel(
+  data: WeatherCache,
+  nowMs = Date.now(),
+  displayAnchorMs = nowMs
+): ForecastRow[] | null {
+  const startHourMs = nextWholeHourMs(displayAnchorMs);
+  const loaded = loadForecastColumns(data, nowMs, FORECAST_LOAD_HOURS, nowMs);
+  const rows = forecastRowsFromColumns(loaded, startHourMs, FORECAST_DISPLAY_HOURS);
+  if (rows) return rows;
+
+  const fallback = loadForecastColumns(data, nowMs, FORECAST_DISPLAY_HOURS, displayAnchorMs);
+  return forecastRowsFromColumns(fallback, startHourMs, FORECAST_DISPLAY_HOURS);
 }
 
 export interface AloftRow {

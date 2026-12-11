@@ -117,6 +117,7 @@ function DashboardPage() {
   };
   const activeData = mockData || liveCache;
   const { metar, reports } = selectPrimaryMetar(activeData, nowMs);
+  const forecastAnchorMs = Math.floor(clockNowMs / 3600000) * 3600000;
 
   return (
     <>
@@ -139,7 +140,7 @@ function DashboardPage() {
           <TopMetricsGrid metar={metar} reports={reports} nowMs={nowMs} />
           <div className="dashboard">
             <div className="leftstack">
-              <ForecastSection data={activeData} nowMs={nowMs} />
+              <ForecastSection data={activeData} nowMs={nowMs} anchorNowMs={forecastAnchorMs} />
               <AdvisoriesSection data={activeData} nowMs={nowMs} />
               <div className="bottomreports">
                 <WindsAloftSection data={activeData} nowMs={nowMs} />
