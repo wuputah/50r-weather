@@ -88,9 +88,11 @@ cd /path/to/50r-weather
   ```bash
   launchctl kickstart -k "gui/$(id -u)/com.lockhartflyingclub.lfc-tv"
   ```
-- **Run an update check manually:**
+- **Run an update check manually (or update & restart from Finder):**
+  Double-click `Update LFC TV.command`, or run:
   ```bash
-  ./scripts/update-lfc-tv.sh
+  ./scripts/update-lfc-tv.sh          # restart only if updated
+  ./scripts/update-lfc-tv.sh --restart # always restart afterward
   ```
 - **Unload / disable both services:**
   ```bash

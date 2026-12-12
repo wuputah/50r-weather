@@ -11,6 +11,16 @@ cd "$REPO_DIR"
 UPSTREAM_URL="${LFC_TV_GIT_URL:-https://github.com/wuputah/50r-weather.git}"
 SERVICE_LABEL="${LFC_TV_SERVICE_LABEL:-com.lockhartflyingclub.lfc-tv}"
 LOCK_DIR="/tmp/lfc-tv-update.lock"
+FORCE_RESTART=0
+
+case "${1:-}" in
+  "") ;;
+  --restart) FORCE_RESTART=1 ;;
+  *)
+    echo "Usage: $0 [--restart]" >&2
+    exit 1
+    ;;
+esac
 
 log() {
   printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
@@ -92,6 +102,9 @@ git fetch --tags "$UPSTREAM_URL" "$BRANCH"
 NEW_HEAD="$(git rev-parse FETCH_HEAD)"
 if [ "$OLD_HEAD" = "$NEW_HEAD" ]; then
   log "Already up to date."
+  if [ "$FORCE_RESTART" -eq 1 ]; then
+    restart_service
+  fi
   exit 0
 fi
 
