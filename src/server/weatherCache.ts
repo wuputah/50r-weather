@@ -1,5 +1,12 @@
-import { LOCAL_TIMEZONE } from '~/config/station';
-import type { AdvisoryFeatureCollection, WeatherCache } from '~/types/weather';
+import {
+  FIELD_LAT,
+  FIELD_LON,
+  LOCAL_TIMEZONE,
+  PRIMARY_METAR_PRIORITY,
+  RADAR_METAR_RADIUS_NM,
+} from '~/config/station';
+import { distanceNm } from '~/lib/radarMath';
+import type { AdvisoryFeatureCollection, MetarObservation, WeatherCache } from '~/types/weather';
 
 export type ServerFeedKey = 'metar' | 'taf' | 'sigmet' | 'airmet';
 
@@ -9,9 +16,31 @@ export interface FeedSpec {
   timeoutMs: number;
 }
 
+const METAR_BBOX_MARGIN_NM = RADAR_METAR_RADIUS_NM + 5;
+const METAR_BBOX_LAT_PAD = METAR_BBOX_MARGIN_NM / 60;
+const METAR_BBOX_MAX_LAT_RAD =
+  (Math.max(Math.abs(FIELD_LAT - METAR_BBOX_LAT_PAD), Math.abs(FIELD_LAT + METAR_BBOX_LAT_PAD)) *
+    Math.PI) /
+  180;
+const METAR_BBOX_LON_PAD =
+  METAR_BBOX_MARGIN_NM / (60 * Math.max(0.1, Math.cos(METAR_BBOX_MAX_LAT_RAD)));
+const METAR_MIN_LAT = (FIELD_LAT - METAR_BBOX_LAT_PAD).toFixed(4);
+const METAR_MID_LAT = FIELD_LAT.toFixed(4);
+const METAR_MAX_LAT = (FIELD_LAT + METAR_BBOX_LAT_PAD).toFixed(4);
+const METAR_MIN_LON = (FIELD_LON - METAR_BBOX_LON_PAD).toFixed(4);
+const METAR_MAX_LON = (FIELD_LON + METAR_BBOX_LON_PAD).toFixed(4);
+
+const METAR_BBOX = [METAR_MIN_LAT, METAR_MIN_LON, METAR_MAX_LAT, METAR_MAX_LON].join(',');
+const METAR_SOUTH_BBOX = [METAR_MIN_LAT, METAR_MIN_LON, METAR_MID_LAT, METAR_MAX_LON].join(',');
+const METAR_NORTH_BBOX = [METAR_MID_LAT, METAR_MIN_LON, METAR_MAX_LAT, METAR_MAX_LON].join(',');
+
+export const METAR_PRIMARY_HISTORY_URL = `https://aviationweather.gov/api/data/metar?ids=${PRIMARY_METAR_PRIORITY.join(',')}&format=json&hours=4`;
+
+const PRIMARY_METAR_SET = new Set<string>(PRIMARY_METAR_PRIORITY);
+
 export const AVIATION_FEEDS: Record<ServerFeedKey, FeedSpec> = {
   metar: {
-    url: 'https://aviationweather.gov/api/data/metar?ids=KHYI,KAUS,KBAZ,KEDC,KGTU,KSSF,KSAT,KT20,K3T5,KGYB&format=json&hours=4',
+    url: `https://aviationweather.gov/api/data/metar?bbox=${METAR_BBOX}&format=json&hours=2`,
     intervalMs: 300_000,
     timeoutMs: 20_000,
   },
@@ -96,11 +125,69 @@ function isAdvisoryFeatureCollection(data: unknown): data is AdvisoryFeatureColl
   );
 }
 
+export function mergeMetarObservations(
+  bboxObs: readonly MetarObservation[],
+  primaryObs: readonly MetarObservation[] = []
+): MetarObservation[] {
+  const dedup = new Map<string, MetarObservation>();
+
+  for (const obs of [...primaryObs, ...bboxObs]) {
+    if (!obs || typeof obs.icaoId !== 'string') continue;
+    if (typeof obs.obsTime !== 'number' || !Number.isFinite(obs.obsTime)) continue;
+
+    const icaoId = obs.icaoId.trim().toUpperCase();
+    if (!icaoId) continue;
+
+    const hasCoords =
+      typeof obs.lat === 'number' &&
+      Number.isFinite(obs.lat) &&
+      typeof obs.lon === 'number' &&
+      Number.isFinite(obs.lon);
+    if (
+      hasCoords &&
+      !PRIMARY_METAR_SET.has(icaoId) &&
+      distanceNm(FIELD_LAT, FIELD_LON, obs.lat!, obs.lon!) > RADAR_METAR_RADIUS_NM
+    ) {
+      continue;
+    }
+
+    const key = `${icaoId}:${obs.obsTime}`;
+    const prev = dedup.get(key);
+    if (!prev || (!Number.isFinite(prev.lat) && hasCoords)) {
+      dedup.set(key, icaoId === obs.icaoId ? obs : { ...obs, icaoId });
+    }
+  }
+
+  return Array.from(dedup.values());
+}
+
 async function fetchServerFeed(
   key: ServerFeedKey,
   spec: FeedSpec,
   signal: AbortSignal
 ): Promise<unknown> {
+  if (key === 'metar') {
+    const fetchJson = async (url: string): Promise<MetarObservation[]> => {
+      const r = await fetchWithTimeout(url, 'application/json', spec.timeoutMs, signal);
+      const raw = await r.text();
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(parsed)) {
+        throw new Error('Invalid METAR JSON');
+      }
+      return parsed as MetarObservation[];
+    };
+
+    const southUrl = `https://aviationweather.gov/api/data/metar?bbox=${METAR_SOUTH_BBOX}&format=json&hours=2`;
+    const northUrl = `https://aviationweather.gov/api/data/metar?bbox=${METAR_NORTH_BBOX}&format=json&hours=2`;
+
+    const [southObs, northObs, primaryObs] = await Promise.all([
+      fetchJson(southUrl),
+      fetchJson(northUrl),
+      fetchJson(METAR_PRIMARY_HISTORY_URL).catch(() => [] as MetarObservation[]),
+    ]);
+    return mergeMetarObservations([...southObs, ...northObs], primaryObs);
+  }
+
   const res = await fetchWithTimeout(
     spec.url,
     key === 'taf' ? 'text/plain' : 'application/json',

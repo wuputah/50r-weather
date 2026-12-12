@@ -41,6 +41,7 @@ export const APP_VERSION = '2.0';
 export const DEFAULT_PORT = 8780;
 
 export const ADSB_RADIUS_NM = 50;
+export const RADAR_METAR_RADIUS_NM = 150;
 export const ADSB_POLL_INTERVAL_MS = 8_000;
 export const ADSB_STALE_MS = 45_000;
 export const ADSB_LOW_ALT_LIMIT_FT = 12_000;

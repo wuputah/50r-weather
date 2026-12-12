@@ -1,4 +1,10 @@
-import { ADSB_STALE_MS, FIELD_LAT, FIELD_LON, RADAR_AIRPORTS } from '~/config/station';
+import {
+  ADSB_STALE_MS,
+  FIELD_LAT,
+  FIELD_LON,
+  RADAR_AIRPORTS,
+  RADAR_METAR_RADIUS_NM,
+} from '~/config/station';
 import { flightCat } from '~/lib/aviation';
 import { fresh, num } from '~/lib/time';
 import {
@@ -246,9 +252,9 @@ export type MapLayerMode = 'radar' | 'traffic';
 export function getDefaultRingRadiusNm(layer: MapLayerMode): number {
   return layer === 'traffic' ? DEFAULT_TRAFFIC_RING_RADIUS_NM : DEFAULT_RING_RADIUS_NM;
 }
-export const MIN_RADAR_ZOOM = 6;
+export const MIN_RADAR_ZOOM = 5;
 export const MAX_RADAR_ZOOM = 12;
-export const MIN_TILE_ZOOM = 6;
+export const MIN_TILE_ZOOM = 5;
 export const MAX_TILE_ZOOM = 12;
 export const MIN_RADAR_LAT = 20;
 export const MAX_RADAR_LAT = 50;
@@ -397,6 +403,22 @@ export function stationLabelFontPx(stationScale: number): number {
   return Math.max(8, Math.round(11 * stationScale));
 }
 
+export function distanceNm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * toRad;
+  const dLon = (lon2 - lon1) * toRad;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
+  return 2 * 3440.065 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function formatMetarDisplayId(icaoId: string): string {
+  const upper = icaoId.trim().toUpperCase();
+  // FAA 3-character alphanumeric LIDs (containing a digit) are K-prefixed in AWC METARs (e.g. KT20 -> T20)
+  return /^K(?=[A-Z0-9]{3}$)(?=.*\d)/.test(upper) ? upper.slice(1) : upper;
+}
+
 function buildProjectedStations(
   world: number,
   left: number,
@@ -407,16 +429,49 @@ function buildProjectedStations(
   const metars = fresh(data, 'metar', 1800, nowMs) || [];
   const nowSec = nowMs / 1000;
 
-  return RADAR_AIRPORTS.map(({ id, lat: sLat, lon: sLon, metarId }) => {
+  const latestByIcao = new Map<string, MetarObservation>();
+  for (const r of metars) {
+    if (!r.icaoId || !num(r.obsTime) || nowSec - r.obsTime >= 5400) continue;
+    const key = r.icaoId.trim().toUpperCase();
+    const prev = latestByIcao.get(key);
+    if (!prev || r.obsTime > prev.obsTime) {
+      latestByIcao.set(key, r);
+    }
+  }
+
+  const stations: ProjectedStation[] = [];
+  const seenMetarIds = new Set<string>();
+  const seenDisplayIds = new Set<string>();
+
+  for (const { id, lat: sLat, lon: sLon, metarId } of RADAR_AIRPORTS) {
+    seenMetarIds.add(metarId);
+    seenDisplayIds.add(id);
     const x = lonToWorldX(sLon, world) - left;
     const y = latToWorldY(sLat, world) - top;
-    const m = metars
-      .filter((r) => r.icaoId === metarId && nowSec - r.obsTime < 5400)
-      .sort((a, b) => b.obsTime - a.obsTime)[0];
+    const m = latestByIcao.get(metarId);
     const cat = flightCat(m);
     const color = id === '50R' ? '#ffdc83' : CAT_COLORS[cat] || '#aab5bf';
-    return { id, lat: sLat, x, y, m, cat, color };
-  });
+    stations.push({ id, lat: sLat, x, y, m, cat, color });
+  }
+
+  for (const [icaoId, m] of latestByIcao) {
+    if (seenMetarIds.has(icaoId)) continue;
+    if (!/^[A-Z0-9]{4}$/.test(icaoId)) continue;
+    if (!num(m.lat) || !num(m.lon)) continue;
+    if (distanceNm(FIELD_LAT, FIELD_LON, m.lat, m.lon) > RADAR_METAR_RADIUS_NM) continue;
+
+    const id = formatMetarDisplayId(icaoId);
+    if (seenDisplayIds.has(id)) continue;
+    seenDisplayIds.add(id);
+
+    const x = lonToWorldX(m.lon, world) - left;
+    const y = latToWorldY(m.lat, world) - top;
+    const cat = flightCat(m);
+    const color = CAT_COLORS[cat] || '#aab5bf';
+    stations.push({ id, lat: m.lat, x, y, m, cat, color });
+  }
+
+  return stations;
 }
 
 export function projectViewport(
@@ -799,10 +854,18 @@ export function layoutStationLabels(
     appendStationObstacleBoxes(s, scale, occupied);
   }
 
+  const home = visibleStations.find((s) => s.id === '50R');
+  const refX = home?.x ?? viewportW / 2;
+  const refY = home?.y ?? viewportH / 2;
+
   const prioritized = [...visibleStations].sort((a, b) => {
     const rankA = STATION_PRIORITY_RANK.get(a.id) ?? 999;
     const rankB = STATION_PRIORITY_RANK.get(b.id) ?? 999;
-    return rankA - rankB;
+    if (rankA !== rankB) return rankA - rankB;
+    const distA = (a.x - refX) ** 2 + (a.y - refY) ** 2;
+    const distB = (b.x - refX) ** 2 + (b.y - refY) ** 2;
+    if (distA !== distB) return distA - distB;
+    return a.id.localeCompare(b.id);
   });
 
   for (const s of prioritized) {

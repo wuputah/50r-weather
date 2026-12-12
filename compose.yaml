@@ -1,0 +1,16 @@
+services:
+  lfc-tv:
+    build: .
+    container_name: lfc-tv
+    restart: unless-stopped
+    ports:
+      - "8780:8780"
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.local
+        required: false
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "8780"

@@ -113,3 +113,60 @@ Because user `LaunchAgents` and the browser display require an active user sessi
 1. **Enable Automatic Login:** *System Settings → Users & Groups → Automatically log in as* → select the clubhouse user account.
 2. **Keep the Mac Awake on AC Power:** In *System Settings → Battery / Energy*, enable **Prevent automatic sleeping on power adapter when the display is off**, and enable **Start up automatically after a power failure** if shown for your Mac hardware. Keep the MacBook Pro connected to AC power.
 3. **Auto-Open the Dashboard in the Browser at Login:** Set your browser's **On Startup** page to `http://127.0.0.1:8780/` and add the browser to *System Settings → General → Login Items*, then put the browser window in fullscreen (`Control+Command+F`) on the TV display.
+
+## Windows PC Server Setup (Docker or Native Node + 6-Hour Auto-Update)
+
+If you host LFC TV on a Windows PC on the clubhouse LAN and point an older MacBook Pro (or other display) at `http://<windows-pc-ip>:8780/` in a browser, use [compose.yaml](compose.yaml) and the PowerShell scripts under `scripts/windows/`:
+
+### 1. Run Setup (PowerShell)
+From the repository directory (run PowerShell as **Administrator** if you want the setup script to add the Windows Firewall rule for TCP port `8780` automatically):
+
+- **Docker Desktop mode (recommended):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\windows\setup.ps1 -Mode docker
+  ```
+- **Native Node.js mode (no Docker VM; requires Node `>= 22.12` and `pnpm`):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\windows\setup.ps1 -Mode node
+  ```
+
+`scripts/windows/setup.ps1` will:
+1. Verify prerequisites (`git`, plus `docker` or `node`/`pnpm`) and create a starter `.env.local` if missing.
+2. Start the server (`docker compose up -d --build` in `docker` mode, or build `.output` and register the `LFC-TV` Task Scheduler task in `node` mode).
+3. Register a `LFC-TV-Updater` Task Scheduler task that runs at login and every 6 hours, calling `scripts/windows/update-lfc-tv.ps1` to fast-forward from `https://github.com/wuputah/50r-weather.git` and rebuild/restart only when new commits are found.
+4. Add (when elevated) the inbound Windows Firewall rule for TCP port `8780` on Private networks, verify `http://127.0.0.1:8780/api/version`, and print the LAN URL(s) to open from the display machine.
+
+### 2. Managing & Updating on Windows
+- **Check for updates manually:**
+  ```powershell
+  .\scripts\windows\update-lfc-tv.ps1 -Mode docker            # or -Mode node
+  .\scripts\windows\update-lfc-tv.ps1 -Mode docker -Restart   # force container/task restart
+  ```
+- **View logs:**
+  - Updater log: `%LOCALAPPDATA%\LFC-TV\lfc-tv-updater.log`
+  - Server logs: `docker logs -f lfc-tv` (`docker` mode) or `%LOCALAPPDATA%\LFC-TV\lfc-tv.log` (`node` mode)
+- **After editing `.env.local`:**
+  - Docker mode: `docker compose up -d --force-recreate`
+  - Node mode: `Stop-ScheduledTask -TaskName LFC-TV; Start-ScheduledTask -TaskName LFC-TV`
+
+## Ubuntu WSL2 / Linux Docker Setup (No Docker Desktop)
+
+See [WSL.md](WSL.md) for the full Windows + Ubuntu WSL2 walkthrough (mirrored networking, firewall rule, `WSL-KeepAlive`, and running a second app). Quick summary:
+
+1. **Enable `systemd` inside Ubuntu WSL** (`/etc/wsl.conf`):
+   ```ini
+   [boot]
+   systemd=true
+   ```
+   Then run `wsl --shutdown` in PowerShell and reopen Ubuntu.
+2. **Install Docker Engine** (inside Ubuntu) using Docker's official repository (`docker-ce` + `docker-compose-plugin`), add your user to the `docker` group (`sudo usermod -aG docker $USER`), and log back in.
+3. **Clone inside the Linux filesystem** (not `/mnt/c/...`, for fast I/O) and run setup:
+   ```bash
+   git clone https://github.com/wuputah/50r-weather.git ~/lfc-tv
+   cd ~/lfc-tv
+   ./scripts/linux/setup-docker.sh
+   ```
+   `scripts/linux/setup-docker.sh` creates `.env.local` if missing, builds and starts the container (`compose.yaml`), installs a 6-hour `cron` job running `scripts/linux/update-docker.sh`, and verifies `http://127.0.0.1:8780/api/version`.
+4. **Windows host networking & keep-alive (WSL2):**
+   - On Windows 11 (22H2+), add `networkingMode=mirrored` under `[wsl2]` in `%UserProfile%\.wslconfig` so LAN devices can reach port `8780` directly, and allow TCP `8780` in Windows Firewall. (On Windows 10, forward port `8780` with `netsh interface portproxy`.)
+   - Keep WSL2 running on boot by creating a Windows Task Scheduler **At startup** task that runs `wsl.exe -d Ubuntu -- sleep infinity` (hidden).

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CLIENT_FEEDS, fetchClientFeed } from '~/lib/clientWeather';
-import { AVIATION_FEEDS } from '~/server/weatherCache';
+import { AVIATION_FEEDS, mergeMetarObservations } from '~/server/weatherCache';
 
 describe('server vs client feed split', () => {
   it('keeps only aviationweather.gov endpoints on the server', () => {
@@ -56,5 +56,27 @@ describe('fetchClientFeed', () => {
     );
 
     await expect(fetchClientFeed('aloft', new AbortController().signal, mockFetch)).rejects.toThrow('HTTP 502');
+  });
+});
+
+describe('mergeMetarObservations', () => {
+  it('merges primary history with 150 NM bbox observations, deduplicates, and filters > 150 NM', () => {
+    const merged = mergeMetarObservations(
+      [
+        { icaoId: 'KHYI', obsTime: 1000, lat: 29.8936, lon: -97.8647, altim: 1015 },
+        { icaoId: 'KACT', obsTime: 1000, lat: 31.6113, lon: -97.2305, altim: 1014 },
+        { icaoId: 'KDFW', obsTime: 1000, lat: 32.8998, lon: -97.0403, altim: 1012 },
+      ],
+      [
+        { icaoId: 'KHYI', obsTime: 1000, altim: 1015 },
+        { icaoId: 'KHYI', obsTime: 1000 - 10800, lat: 29.8936, lon: -97.8647, altim: 1013 },
+      ]
+    );
+
+    expect(merged).toHaveLength(3);
+    expect(merged.some((m) => m.icaoId === 'KDFW')).toBe(false);
+    expect(merged.filter((m) => m.icaoId === 'KHYI')).toHaveLength(2);
+    expect(merged.find((m) => m.icaoId === 'KHYI' && m.obsTime === 1000)?.lat).toBe(29.8936);
+    expect(merged.some((m) => m.icaoId === 'KACT')).toBe(true);
   });
 });

@@ -6,6 +6,8 @@ import {
   DEFAULT_RING_FILL_RATIO,
   DEFAULT_RING_RADIUS_NM,
   DEFAULT_TRAFFIC_RING_RADIUS_NM,
+  distanceNm,
+  formatMetarDisplayId,
   getDefaultRingRadiusNm,
   getVisibleTileRange,
   latToWorldY,
@@ -260,6 +262,78 @@ describe('radar Mercator pan & zoom math', () => {
     expect(dashedArcRadii[1]).toBeCloseTo(dashedArcRadii[0] * 2, 5);
     expect(dashedArcRadii[2]).toBeCloseTo(dashedArcRadii[0] * 4, 5);
     expect(dashedArcRadii[2] * 2).toBeCloseTo(Math.min(width, height) * DEFAULT_RING_FILL_RATIO, 2);
+  });
+
+  it('includes all METAR airports within 150 NM and excludes airports outside 150 NM', () => {
+    const nowMs = 1_700_000_000_000;
+    const nowSec = nowMs / 1000;
+    expect(formatMetarDisplayId('KT82')).toBe('T82');
+    expect(formatMetarDisplayId('K11R')).toBe('11R');
+    expect(formatMetarDisplayId('KCLL')).toBe('KCLL');
+    expect(distanceNm(29.8503, -97.6724, 30.5886, -96.3638)).toBeLessThan(100); // KCLL ~81 NM
+    expect(distanceNm(29.8503, -97.6724, 31.6113, -97.2305)).toBeGreaterThan(100); // KACT ~108 NM
+    expect(distanceNm(29.8503, -97.6724, 31.6113, -97.2305)).toBeLessThan(150);
+    expect(distanceNm(29.8503, -97.6724, 32.8998, -97.0403)).toBeGreaterThan(150); // KDFW ~186 NM
+
+    const cache: WeatherCache = {
+      metar: {
+        fetched: nowSec,
+        data: [
+          {
+            icaoId: 'KCLL',
+            obsTime: nowSec - 120,
+            lat: 30.5886,
+            lon: -96.3638,
+            fltCat: 'VFR',
+            wdir: 170,
+            wspd: 11,
+          },
+          {
+            icaoId: 'KACT',
+            obsTime: nowSec - 120,
+            lat: 31.6113,
+            lon: -97.2305,
+            fltCat: 'VFR',
+            wdir: 180,
+            wspd: 12,
+          },
+          {
+            icaoId: 'KT82',
+            obsTime: nowSec - 120,
+            lat: 30.2433,
+            lon: -98.9092,
+            fltCat: 'MVFR',
+            wdir: 190,
+            wspd: 8,
+          },
+          {
+            icaoId: 'KAUS',
+            obsTime: nowSec - 120,
+            lat: 30.1945,
+            lon: -97.6699,
+            fltCat: 'VFR',
+          },
+          {
+            icaoId: 'KDFW',
+            obsTime: nowSec - 120,
+            lat: 32.8998,
+            lon: -97.0403,
+            fltCat: 'IFR',
+          },
+        ],
+      },
+    };
+
+    const proj = projectViewport(6.7, 29.8503, -97.6724, 800, 600, cache, nowMs);
+    const ids = proj.stations.map((s) => s.id);
+    expect(ids).toContain('50R');
+    expect(ids).toContain('KCLL');
+    expect(ids).toContain('KACT');
+    expect(ids).toContain('T82');
+    expect(ids.filter((id) => id === 'KAUS')).toHaveLength(1);
+    expect(ids).not.toContain('KDFW');
+    expect(proj.stations.find((s) => s.id === 'KCLL')?.color).toBe('#00c853');
+    expect(proj.stations.find((s) => s.id === 'T82')?.color).toBe('#2979ff');
   });
 });
 

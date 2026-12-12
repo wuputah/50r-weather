@@ -1555,6 +1555,7 @@ function StationTooltipContent({ hit }: { hit: Extract<HoveredRadarHit, { kind: 
         )}
         <span className="tipage">{age} min old</span>
       </div>
+      {m.name && <div className="tipmeta">{m.name}</div>}
       <FormattedReport
         text={typeof m.rawOb === 'string' ? m.rawOb.trim() : ''}
         fallback="METAR details unavailable"

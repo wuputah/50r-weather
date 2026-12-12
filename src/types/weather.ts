@@ -9,6 +9,9 @@ export interface CloudLayer {
 export interface MetarObservation {
   icaoId: string;
   obsTime: number;
+  lat?: number | null;
+  lon?: number | null;
+  name?: string | null;
   temp?: number | null;
   dewp?: number | null;
   altim?: number | null;
