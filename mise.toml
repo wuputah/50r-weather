@@ -1,0 +1,29 @@
+[tools]
+node = "24"
+
+[env]
+_.path = ["node_modules/.bin"]
+
+[tasks.dev]
+description = "Run Vite dev server on http://127.0.0.1:8780"
+run = "pnpm dev"
+
+[tasks.build]
+description = "Build client, SSR, and Nitro server bundle"
+run = "pnpm build"
+
+[tasks.start]
+description = "Run built production server on http://127.0.0.1:8780"
+run = "pnpm start"
+
+[tasks.typecheck]
+description = "Run TypeScript type check"
+run = "pnpm typecheck"
+
+[tasks.test]
+description = "Run Vitest unit tests"
+run = "pnpm test"
+
+[tasks.check]
+description = "Run typecheck, tests, and production build"
+depends = ["typecheck", "test", "build"]
