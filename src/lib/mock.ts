@@ -225,6 +225,60 @@ function makeMetars(
 }
 
 const SCENARIOS: Record<string, MockScenario> = {
+  lifr: {
+    primary: {
+      ageMin: 3,
+      temp: 11,
+      dewp: 11,
+      altimIn: 30.18,
+      trendIn: 0.01,
+      wdir: 30,
+      wspd: 4,
+      visib: 0.5,
+      wxString: 'FG',
+      clouds: [{ cover: 'VV', base: 200 }],
+      fltCat: 'LIFR',
+      rawOb: 'METAR KHYI 092257Z 03004KT 1/2SM FG VV002 11/11 A3018 RMK AO2',
+    },
+    nearby: [
+      ['KAUS', 'LIFR', 20, 5, null],
+      ['KBAZ', 'LIFR', 40, 3, null],
+      ['KEDC', 'IFR', 30, 5, null],
+      ['KGTU', 'IFR', 10, 6, null],
+      ['KSSF', 'LIFR', 50, 4, null],
+      ['KSAT', 'IFR', 40, 5, null],
+      ['KT20', 'LIFR', 60, 4, null],
+      ['K3T5', 'IFR', 50, 5, null],
+      ['KGYB', 'IFR', 40, 6, null],
+    ],
+    taf:
+      'TAF KAUS 092230Z 0923/1024 03005KT 1/2SM FG VV002\n' +
+      '  FM101500 09006KT 2SM BR OVC006\n' +
+      '  FM101700 13009KT P6SM SCT025',
+    grid: [
+      { ceilFt: 200, visSm: 0.5, wdir: 30, wspd: 4, wgst: null, pop: 15, thunder: 0, tempC: 11 },
+      { ceilFt: 300, visSm: 0.75, wdir: 50, wspd: 5, wgst: null, pop: 15, thunder: 0, tempC: 12 },
+      { ceilFt: 500, visSm: 1.5, wdir: 70, wspd: 6, wgst: null, pop: 10, thunder: 0, tempC: 13 },
+      { ceilFt: 800, visSm: 3.0, wdir: 90, wspd: 7, wgst: null, pop: 10, thunder: 0, tempC: 14 },
+      { ceilFt: 1400, visSm: 5.0, wdir: 110, wspd: 8, wgst: null, pop: 5, thunder: 0, tempC: 16 },
+      { ceilFt: 2500, visSm: 8.0, wdir: 130, wspd: 9, wgst: null, pop: 5, thunder: 0, tempC: 18 },
+      { ceilFt: 4000, visSm: 10.0, wdir: 140, wspd: 9, wgst: null, pop: 0, thunder: 0, tempC: 19 },
+    ],
+    aloft: {
+      1000: [40, 7, 12],
+      975: [120, 14, 13],
+      950: [190, 20, 12],
+      925: [220, 24, 10],
+      900: [240, 26, 9],
+      850: [250, 28, 6],
+      800: [260, 31, 3],
+      750: [265, 34, 0],
+      700: [270, 38, -4],
+    },
+    sigmets: [],
+    airmets: [{ hazard: 'IFR', base: 'SFC', top: '020' }],
+  },
+
   ifr: {
     primary: {
       ageMin: 6,
@@ -395,10 +449,76 @@ const SCENARIOS: Record<string, MockScenario> = {
     sigmets: [{ hazard: 'CONVECTIVE', severity: 'SEV', qualifier: 'EMBD TS', base: 'SFC', top: 'FL420' }],
     airmets: [{ hazard: 'TURB', severity: 'MOD', base: 'SFC', top: '140' }],
   },
+
+  mvfr: {
+    primary: {
+      ageMin: 4,
+      temp: 16,
+      dewp: 12,
+      altimIn: 30.08,
+      trendIn: -0.02,
+      wdir: 150,
+      wspd: 11,
+      visib: 4,
+      wxString: 'BR',
+      clouds: [
+        { cover: 'FEW', base: 1100 },
+        { cover: 'BKN', base: 1800 },
+        { cover: 'OVC', base: 2600 },
+      ],
+      fltCat: 'MVFR',
+      rawOb: 'METAR KHYI 092256Z 15011KT 4SM BR FEW011 BKN018 OVC026 16/12 A3008 RMK AO2',
+    },
+    nearby: [
+      ['KAUS', 'MVFR', 150, 12, null],
+      ['KBAZ', 'MVFR', 160, 10, null],
+      ['KEDC', 'MVFR', 140, 11, null],
+      ['KGTU', 'VFR', 160, 13, null],
+      ['KSSF', 'IFR', 150, 8, null],
+      ['KSAT', 'MVFR', 150, 10, null],
+      ['KT20', 'MVFR', 140, 9, null],
+      ['K3T5', 'VFR', 130, 10, null],
+      ['KGYB', 'MVFR', 140, 11, null],
+    ],
+    taf:
+      'TAF KAUS 092230Z 0923/1024 15012KT 5SM BR BKN018\n' +
+      '  FM101500 16014KT P6SM SCT035\n' +
+      '  FM102000 17012KT P6SM SCT045',
+    grid: [
+      { ceilFt: 1800, visSm: 4.0, wdir: 150, wspd: 11, wgst: null, pop: 20, thunder: 0, tempC: 16 },
+      { ceilFt: 2200, visSm: 5.0, wdir: 150, wspd: 12, wgst: null, pop: 15, thunder: 0, tempC: 17 },
+      { ceilFt: 2800, visSm: 7.0, wdir: 160, wspd: 13, wgst: null, pop: 10, thunder: 0, tempC: 18 },
+      { ceilFt: 3500, visSm: 10.0, wdir: 160, wspd: 13, wgst: null, pop: 5, thunder: 0, tempC: 20 },
+      { ceilFt: 4500, visSm: 10.0, wdir: 170, wspd: 12, wgst: null, pop: 5, thunder: 0, tempC: 21 },
+      { ceilFt: -1, visSm: 10.0, wdir: 170, wspd: 11, wgst: null, pop: 0, thunder: 0, tempC: 22 },
+      { ceilFt: -1, visSm: 10.0, wdir: 160, wspd: 10, wgst: null, pop: 0, thunder: 0, tempC: 22 },
+    ],
+    aloft: {
+      1000: [150, 14, 15],
+      975: [160, 19, 13],
+      950: [175, 22, 11],
+      925: [190, 24, 10],
+      900: [205, 25, 8],
+      850: [225, 27, 5],
+      800: [240, 29, 2],
+      750: [250, 32, -1],
+      700: [260, 35, -5],
+    },
+    sigmets: [],
+    airmets: [],
+  },
 };
 
+function normalizeScenarioKey(name: string | null | undefined): string {
+  return String(name || '').trim().toLowerCase();
+}
+
+export function isMockScenario(name: string | null | undefined): boolean {
+  return normalizeScenarioKey(name) in SCENARIOS;
+}
+
 export function getMockWeather(name: string | null | undefined, nowMs = Date.now()): WeatherCache | null {
-  const scenario = SCENARIOS[String(name || '').trim().toLowerCase()];
+  const scenario = SCENARIOS[normalizeScenarioKey(name)];
   if (!scenario) return null;
 
   const nowSec = Math.floor(nowMs / 1000);

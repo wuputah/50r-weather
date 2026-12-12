@@ -139,9 +139,11 @@ describe('radar math & wind barbs', () => {
 });
 
 describe('mock scenarios & Roku input helper', () => {
-  it('returns deterministic mock datasets for ifr, gusty, storm and null otherwise', () => {
+  it('returns deterministic mock datasets for lifr, ifr, mvfr, gusty, storm and null otherwise', () => {
     const nowMs = 1_700_000_000_000;
+    expect(getMockWeather('lifr', nowMs)?.metar?.data?.[0].fltCat).toBe('LIFR');
     expect(getMockWeather('IFR', nowMs)?.metar?.data?.[0].fltCat).toBe('IFR');
+    expect(getMockWeather('mvfr', nowMs)?.metar?.data?.[0].fltCat).toBe('MVFR');
     expect(getMockWeather('gusty', nowMs)?.metar?.data?.[0].wgst).toBe(34);
     expect(getMockWeather('storm', nowMs)?.sigmet?.data?.features).toHaveLength(1);
     expect(getMockWeather('unknown', nowMs)).toBeNull();

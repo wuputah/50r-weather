@@ -1,4 +1,5 @@
 import { ADSB_LOW_ALT_LIMIT_FT, FIELD_LAT, FIELD_LON } from '~/config/station';
+import { isMockScenario } from '~/lib/mock';
 import { num } from '~/lib/time';
 import type {
   RawAdsbAircraft,
@@ -336,8 +337,7 @@ export function getMockTraffic(
   scenarioName: string | null | undefined,
   nowMs = Date.now()
 ): TrafficSnapshot | null {
-  const key = String(scenarioName || '').trim().toLowerCase();
-  if (key !== 'ifr' && key !== 'gusty' && key !== 'storm') return null;
+  if (!isMockScenario(scenarioName)) return null;
 
   const cycleSec = (nowMs / 1000) % 600;
   const aircraft: TrafficAircraft[] = MOCK_FLEET.map((spec) => {

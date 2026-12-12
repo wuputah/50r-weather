@@ -26,7 +26,7 @@ export function StatusBanner({ metar, data, nowMs }: StatusBannerProps) {
               <span className="status-dot" aria-hidden="true" />
               <b>{station}</b>
               <span aria-hidden="true">·</span>
-              <span>{cat}</span>
+              <span className="status-cat">{cat}</span>
             </span>
             <span>
               · <span style={{ color: ageColor }}>{age} min old</span> · Feed checked {checkedMin} min ago

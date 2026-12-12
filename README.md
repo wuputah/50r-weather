@@ -12,7 +12,7 @@ Double-click `Start LFC TV.command` (or run `pnpm build && pnpm start`) to serve
 - `pnpm typecheck`: Run TypeScript (`tsc --noEmit`)
 - `pnpm test`: Run Vitest unit tests
 
-Append `?mock=ifr`, `?mock=gusty`, or `?mock=storm` to preview deterministic weather scenarios without relying on live feeds.
+Append `?mock=lifr`, `?mock=ifr`, `?mock=mvfr`, `?mock=gusty`, or `?mock=storm` to preview deterministic weather scenarios without relying on live feeds.
 
 The original Python/vanilla-JS prototype is archived under `legacy/`.
 

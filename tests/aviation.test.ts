@@ -258,7 +258,7 @@ describe('NWS forecast, GFS winds aloft, weather decode, solar', () => {
     expect(rolledRows![1].cells[5]).toEqual({ text: 'None', className: 'vfr' });
 
     // All mock scenarios also supply 7 hours so top-of-hour rollover stays populated
-    for (const scenario of ['ifr', 'gusty', 'storm'] as const) {
+    for (const scenario of ['lifr', 'ifr', 'mvfr', 'gusty', 'storm'] as const) {
       const mockCache = getMockWeather(scenario, fetchNowMs)!;
       const mockLoaded = loadForecastColumns(mockCache, fetchNowMs);
       expect(mockLoaded).toHaveLength(7);
@@ -451,6 +451,18 @@ describe('parseReportLines', () => {
     const gustyMetar = getMockWeather('gusty', nowMs)!.metar!.data![0].rawOb!;
     expect(parseReportLines(gustyMetar)[0].filter((s) => s.className)).toEqual([
       { text: '10SM FEW045', className: 'vfr' },
+    ]);
+
+    const lifrMetar = getMockWeather('lifr', nowMs)!.metar!.data![0].rawOb!;
+    expect(parseReportLines(lifrMetar)[0].filter((s) => s.className)).toEqual([
+      { text: '1/2SM', className: 'lifr' },
+      { text: 'VV002', className: 'lifr' },
+    ]);
+
+    const mvfrMetar = getMockWeather('mvfr', nowMs)!.metar!.data![0].rawOb!;
+    expect(parseReportLines(mvfrMetar)[0].filter((s) => s.className)).toEqual([
+      { text: '4SM', className: 'mvfr' },
+      { text: 'FEW011 BKN018 OVC026', className: 'mvfr' },
     ]);
 
     const rvrMetar =

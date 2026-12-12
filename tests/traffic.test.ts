@@ -144,6 +144,8 @@ describe('traffic filtering, extrapolation, and projection', () => {
     const nowMs = 1_700_000_000_000;
     const mockSnap = getMockTraffic('ifr', nowMs);
     expect(mockSnap).not.toBeNull();
+    expect(getMockTraffic('lifr', nowMs)).not.toBeNull();
+    expect(getMockTraffic('mvfr', nowMs)).not.toBeNull();
     expect(getMockTraffic('unknown', nowMs)).toBeNull();
 
     const projected = projectAircraft(9, 29.8503, -97.6724, 800, 600, mockSnap, 'all', nowMs);

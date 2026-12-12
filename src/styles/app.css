@@ -429,16 +429,54 @@ header:hover #controls,
   background: #00c853;
 }
 
+.status-pill.mvfr,
+.status-pill.ifr,
+.status-pill.lifr {
+  color: #e6eff8;
+}
+
+.status-pill.mvfr b,
+.status-pill.ifr b,
+.status-pill.lifr b,
+.status-pill.mvfr .status-cat,
+.status-pill.ifr .status-cat,
+.status-pill.lifr .status-cat {
+  color: #ffffff;
+  font-weight: 800;
+  letter-spacing: .04em;
+}
+
+.status-pill.mvfr {
+  background: #143766;
+  border-color: #3d8bff;
+  box-shadow: 0 0 12px rgba(41, 121, 255, 0.28);
+}
+
+.status-pill.ifr {
+  background: #5b151e;
+  border-color: #ff4d57;
+  box-shadow: 0 0 14px rgba(255, 69, 69, 0.36);
+}
+
+.status-pill.lifr {
+  background: #4e174b;
+  border-color: #e052fb;
+  box-shadow: 0 0 14px rgba(224, 64, 251, 0.36);
+}
+
 .status-pill.mvfr .status-dot {
-  background: #2979ff;
+  background: #54a6ff;
+  box-shadow: 0 0 6px rgba(84, 166, 255, 0.85);
 }
 
 .status-pill.ifr .status-dot {
-  background: #ff4545;
+  background: #ff5c66;
+  box-shadow: 0 0 7px rgba(255, 92, 102, 0.9);
 }
 
 .status-pill.lifr .status-dot {
-  background: #e040fb;
+  background: #ef6eff;
+  box-shadow: 0 0 7px rgba(239, 110, 255, 0.9);
 }
 
 .status-pill.unknown .status-dot {
