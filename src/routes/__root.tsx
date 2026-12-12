@@ -1,10 +1,8 @@
 import type { ReactNode } from 'react';
 import { HeadContent, Link, Scripts, createRootRoute } from '@tanstack/react-router';
-import { FIELD_TITLE } from '~/config/station';
+import clubLogoUrl from '~/assets/club-logo.png?url';
+import { HeaderBrand } from '~/components/HeaderBar';
 import appCss from '~/styles/app.css?url';
-
-const FAVICON_SVG =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23081725'/%3E%3Crect x='27' y='10' width='10' height='44' rx='2' fill='%2364798a' stroke='%23c4a46a' stroke-width='2'/%3E%3Cpath d='M32 16v32' stroke='%23ffffff' stroke-width='2' stroke-dasharray='4 4'/%3E%3C/svg%3E";
 
 export const Route = createRootRoute({
   head: () => ({
@@ -15,7 +13,8 @@ export const Route = createRootRoute({
     ],
     links: [
       { rel: 'stylesheet', href: appCss },
-      { rel: 'icon', type: 'image/svg+xml', href: FAVICON_SVG },
+      { rel: 'icon', type: 'image/png', href: clubLogoUrl },
+      { rel: 'apple-touch-icon', href: clubLogoUrl },
     ],
   }),
   shellComponent: RootDocument,
@@ -40,7 +39,7 @@ function NotFoundComponent() {
   return (
     <div id="stage">
       <header>
-        <b>{FIELD_TITLE}</b>
+        <HeaderBrand />
       </header>
       <main id="main" style={{ justifyContent: 'center', alignItems: 'center' }}>
         <div className="tile" style={{ maxWidth: '30em', padding: '1.4em', textAlign: 'center' }}>

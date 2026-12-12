@@ -10,6 +10,39 @@ import type { CloudLayer, FlightCategory, MetarObservation, WeatherCache } from 
 
 const CEILING_COVERS = ['BKN', 'OVC', 'OVX', 'VV'] as const;
 const CLEAR_COVERS = ['CLR', 'SKC', 'NSC', 'NCD', 'CAVOK'] as const;
+const CEILING_LIMITS = [500, 1000, 3000] as const;
+const VISIBILITY_LIMITS = [1, 3, 5] as const;
+const CAT_SEVERITY_ORDER = ['vfr', 'mvfr', 'ifr', 'lifr'] as const;
+
+export type FlightCategoryClass = (typeof CAT_SEVERITY_ORDER)[number];
+
+const CLASS_TO_CATEGORY: Record<FlightCategoryClass, FlightCategory> = {
+  vfr: 'VFR',
+  mvfr: 'MVFR',
+  ifr: 'IFR',
+  lifr: 'LIFR',
+};
+
+function classifyByLimits(
+  value: number | null | undefined,
+  limits: readonly [number, number, number]
+): FlightCategoryClass | '' {
+  if (!num(value)) return '';
+  if (value < limits[0]) return 'lifr';
+  if (value < limits[1]) return 'ifr';
+  if (value <= limits[2]) return 'mvfr';
+  return 'vfr';
+}
+
+function worstCategoryClass(...classes: Array<FlightCategoryClass | ''>): FlightCategoryClass | '' {
+  let bestIdx = -1;
+  for (const c of classes) {
+    if (!c) continue;
+    const idx = CAT_SEVERITY_ORDER.indexOf(c);
+    if (idx > bestIdx) bestIdx = idx;
+  }
+  return bestIdx >= 0 ? CAT_SEVERITY_ORDER[bestIdx] : '';
+}
 
 export interface ParsedClouds {
   layers: CloudLayer[];
@@ -60,13 +93,12 @@ export function flightCat(m: MetarObservation | null | undefined): FlightCategor
 
   const v = typeof m.visib === 'string' ? parseFloat(m.visib) : m.visib;
   const { ceiling, clear, layers } = parseClouds(m);
-  const base = ceiling ? ceiling.base : clear || layers.length ? Infinity : null;
+  const vc = classifyByLimits(v, VISIBILITY_LIMITS);
+  const cc = ceiling ? classifyByLimits(ceiling.base, CEILING_LIMITS) : clear || layers.length ? 'vfr' : '';
 
-  if (!num(v) || base === null) return 'Unknown';
-  if (v < 1 || base < 500) return 'LIFR';
-  if (v < 3 || base < 1000) return 'IFR';
-  if (v <= 5 || base <= 3000) return 'MVFR';
-  return 'VFR';
+  if (!vc || !cc) return 'Unknown';
+  const worst = worstCategoryClass(vc, cc) as FlightCategoryClass;
+  return CLASS_TO_CATEGORY[worst];
 }
 
 export function trend(m: MetarObservation | null | undefined, reports: MetarObservation[]): string {
@@ -266,9 +298,6 @@ export function loadForecastColumns(
   }
 
   const baseHour = nextWholeHourMs(anchorMs);
-  const cat = (x: number | null, limits: [number, number, number]) =>
-    !num(x) ? '' : x < limits[0] ? 'lifr' : x < limits[1] ? 'ifr' : x <= limits[2] ? 'mvfr' : 'vfr';
-  const rank = ['vfr', 'mvfr', 'ifr', 'lifr'] as const;
 
   return Array.from({ length: hours }, (_, i) => {
     const t = baseHour + i * 3600000;
@@ -290,17 +319,9 @@ export function loadForecastColumns(
     const windDir = num(dir) ? String(Math.round(dir) || 360).padStart(3, '0') + '°' : '—';
     const windSpeed = windKt !== null ? `${windKt}${showGust ? 'G' + gustKt : ''}` : '—';
 
-    const cc = noCeiling ? 'vfr' : cat(cf, [500, 1000, 3000]) || '';
-    const vc = cat(vs, [1, 3, 5]) || '';
-    const fc =
-      cc && vc
-        ? rank[
-            Math.max(
-              rank.indexOf(cc as (typeof rank)[number]),
-              rank.indexOf(vc as (typeof rank)[number])
-            )
-          ]
-        : '';
+    const cc = noCeiling ? 'vfr' : classifyByLimits(cf, CEILING_LIMITS);
+    const vc = classifyByLimits(vs, VISIBILITY_LIMITS);
+    const fc = cc && vc ? worstCategoryClass(cc, vc) : '';
 
     return {
       timestampMs: t,
@@ -421,4 +442,138 @@ export function computeAloftRows(data: WeatherCache, nowMs = Date.now()): AloftR
       tempC: Math.round(mix('t')),
     };
   });
+}
+
+export interface ReportSegment {
+  text: string;
+  className?: FlightCategoryClass;
+}
+
+const REPORT_VISIBILITY_RE =
+  /(?:^|\s)((?:[1-9]\d*\s+\d+\/\d+|(?:P|M)?(?:\d+\/\d+|\d+(?:\.\d+)?))SM|CAVOK)(?=\s|$)/g;
+const REPORT_SKY_RE =
+  /(?:^|\s)((?:(FEW|SCT|BKN|OVC|OVX|VV)(\d{3}|\/{3})(?:CB|TCU|\/{3})?)|SKC|CLR|NSC|NCD)(?=\s|$)/g;
+
+function parseReportVisibilitySm(token: string): number | null {
+  if (token === 'CAVOK') return 10;
+  if (!token.endsWith('SM')) return null;
+
+  const body = token.slice(0, -2);
+  const prefix = body[0] === 'P' || body[0] === 'M' ? body[0] : '';
+  const rest = prefix ? body.slice(1) : body;
+
+  let value: number | null = null;
+  const mixed = rest.match(/^(\d+)\s+(\d+)\/(\d+)$/);
+  if (mixed) {
+    const den = Number(mixed[3]);
+    value = den > 0 ? Number(mixed[1]) + Number(mixed[2]) / den : null;
+  } else {
+    const frac = rest.match(/^(\d+)\/(\d+)$/);
+    if (frac) {
+      const den = Number(frac[2]);
+      value = den > 0 ? Number(frac[1]) / den : null;
+    } else if (/^\d+(?:\.\d+)?$/.test(rest)) {
+      value = Number(rest);
+    }
+  }
+
+  if (!num(value)) return null;
+  if (prefix === 'P') return value + 1e-6;
+  if (prefix === 'M') return Math.max(0, value - 1e-6);
+  return value;
+}
+
+interface TextSpan {
+  start: number;
+  end: number;
+}
+
+function parseReportLine(line: string): ReportSegment[] {
+  if (!line) return [{ text: '' }];
+
+  const rmkIdx = line.search(/(?:^|\s)RMK(?=\s|$)/);
+  const scan = rmkIdx === -1 ? line : line.slice(0, rmkIdx);
+  const spans: TextSpan[] = [];
+  let visClass: FlightCategoryClass | '' = '';
+  let hasCavok = false;
+
+  for (const match of scan.matchAll(REPORT_VISIBILITY_RE)) {
+    const token = match[1];
+    if (token === 'CAVOK') hasCavok = true;
+    const visSm = parseReportVisibilitySm(token);
+    const cls = classifyByLimits(visSm, VISIBILITY_LIMITS);
+    if (!cls) continue;
+    visClass = worstCategoryClass(visClass, cls);
+    const start = (match.index ?? 0) + (match[0].length - token.length);
+    spans.push({ start, end: start + token.length });
+  }
+
+  let hasSky = hasCavok;
+  let lowestCeilingFt: number | null = null;
+  let hasUnknownSky = false;
+
+  for (const match of scan.matchAll(REPORT_SKY_RE)) {
+    const token = match[1];
+    const cover = match[2];
+    const heightDigits = match[3];
+    const start = (match.index ?? 0) + (match[0].length - token.length);
+    spans.push({ start, end: start + token.length });
+
+    if (cover && (CEILING_COVERS as readonly string[]).includes(cover)) {
+      if (heightDigits === '///') {
+        hasUnknownSky = true;
+      } else {
+        hasSky = true;
+        const baseFt = Number(heightDigits) * 100;
+        if (lowestCeilingFt === null || baseFt < lowestCeilingFt) {
+          lowestCeilingFt = baseFt;
+        }
+      }
+    } else {
+      hasSky = true;
+    }
+  }
+
+  const skyClass: FlightCategoryClass | '' =
+    lowestCeilingFt !== null
+      ? classifyByLimits(lowestCeilingFt, CEILING_LIMITS)
+      : hasSky && !hasUnknownSky
+        ? 'vfr'
+        : '';
+
+  const lineClass = worstCategoryClass(visClass, skyClass);
+  if (!lineClass || !spans.length) return [{ text: line }];
+
+  spans.sort((a, b) => a.start - b.start);
+  const merged: TextSpan[] = [];
+  for (const span of spans) {
+    const prev = merged[merged.length - 1];
+    if (prev && span.start >= prev.end && /^\s+$/.test(line.slice(prev.end, span.start))) {
+      prev.end = span.end;
+    } else if (!prev || span.start >= prev.end) {
+      merged.push({ ...span });
+    }
+  }
+
+  const segments: ReportSegment[] = [];
+  let cursor = 0;
+
+  for (const span of merged) {
+    if (span.start > cursor) {
+      segments.push({ text: line.slice(cursor, span.start) });
+    }
+    segments.push({ text: line.slice(span.start, span.end), className: lineClass });
+    cursor = span.end;
+  }
+
+  if (cursor < line.length) {
+    segments.push({ text: line.slice(cursor) });
+  }
+
+  return segments;
+}
+
+/** Parse each METAR/TAF line, evaluating combined vis + ceiling flight category and coloring only vis/sky tokens. */
+export function parseReportLines(report: string): ReportSegment[][] {
+  return report.split(/\r?\n/).map(parseReportLine);
 }

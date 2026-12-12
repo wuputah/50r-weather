@@ -14,6 +14,7 @@ import {
   loadForecastColumns,
   nextWholeHourMs,
   parseClouds,
+  parseReportLines,
   selectPrimaryMetar,
   trend,
 } from '~/lib/aviation';
@@ -270,5 +271,111 @@ describe('NWS forecast, GFS winds aloft, weather decode, solar', () => {
     expect(events[0].timestampMs).toBeLessThan(events[1].timestampMs);
     expect(events[1].timestampMs).toBeLessThan(events[2].timestampMs);
     expect(events[2].timestampMs).toBeLessThan(events[3].timestampMs);
+  });
+});
+
+describe('parseReportLines', () => {
+  it('evaluates combined vis + ceiling per line and colors only vis + sky groups', () => {
+    const taf = [
+      'TAF KAUS 092230Z 0923/1024 04010KT P6SM SCT030 SCT090',
+      '  FM100100 04010KT P6SM FEW004 SCT006 OVC035',
+      '  FM100300 03008KT 5SM BR BKN012CB OVC025',
+      '  TEMPO 1006/1009 1 1/2SM -RA BR BKN008CB',
+      '  PROB30 1009/1012 M1/4SM +FZFG VV003',
+      '  FM101400 01010KT 3SM SKC RMK BKN005 1SM',
+    ].join('\n');
+
+    const lines = parseReportLines(taf);
+    expect(lines.map((segs) => segs.map((s) => s.text).join(''))).toEqual(taf.split('\n'));
+
+    const tagged = (lineIdx: number) =>
+      lines[lineIdx].filter((s) => s.className).map((s) => [s.text, s.className]);
+
+    expect(tagged(0)).toEqual([['P6SM SCT030 SCT090', 'vfr']]);
+    expect(tagged(1)).toEqual([['P6SM FEW004 SCT006 OVC035', 'vfr']]);
+    expect(tagged(2)).toEqual([
+      ['5SM', 'mvfr'],
+      ['BKN012CB OVC025', 'mvfr'],
+    ]);
+    expect(tagged(3)).toEqual([
+      ['1 1/2SM', 'ifr'],
+      ['BKN008CB', 'ifr'],
+    ]);
+    expect(tagged(4)).toEqual([
+      ['M1/4SM', 'lifr'],
+      ['VV003', 'lifr'],
+    ]);
+    expect(tagged(5)).toEqual([['3SM SKC', 'mvfr']]);
+  });
+
+  it('uses worst of vis and ceiling across threshold boundaries and handles partial lines', () => {
+    const taf = [
+      'TAF KAUS 112320Z 1200/1224 18012KT P6SM BKN009',
+      '  FM120600 17008KT 3/4SM FG BKN031',
+      '  FM121200 19010KT 1SM BR BKN005',
+      '  FM121500 20012KT 6SM BKN010',
+      '  FM121800 21012KT 2SM BKN030',
+      '  FM122100 22010KT CAVOK',
+      '  TEMPO 1222/1224 2SM +TSRA',
+      '  TEMPO 1300/1302 BKN008CB',
+    ].join('\n');
+
+    const lines = parseReportLines(taf);
+    const tagged = (i: number) => lines[i].filter((s) => s.className).map((s) => [s.text, s.className]);
+
+    expect(tagged(0)).toEqual([['P6SM BKN009', 'ifr']]);
+    expect(tagged(1)).toEqual([
+      ['3/4SM', 'lifr'],
+      ['BKN031', 'lifr'],
+    ]);
+    expect(tagged(2)).toEqual([
+      ['1SM', 'ifr'],
+      ['BKN005', 'ifr'],
+    ]);
+    expect(tagged(3)).toEqual([['6SM BKN010', 'mvfr']]);
+    expect(tagged(4)).toEqual([['2SM BKN030', 'ifr']]);
+    expect(tagged(5)).toEqual([['CAVOK', 'vfr']]);
+    expect(tagged(6)).toEqual([['2SM', 'ifr']]);
+    expect(tagged(7)).toEqual([['BKN008CB', 'ifr']]);
+  });
+
+  it('parses mock scenario METARs and TAFs cleanly without coloring RMK or RVR', () => {
+    const nowMs = Date.UTC(2026, 11, 11, 18, 0, 0);
+    const storm = getMockWeather('storm', nowMs)!;
+    const stormMetar = storm.metar!.data![0].rawOb!;
+    const stormTaf = storm.taf!.data as string;
+
+    const metarLines = parseReportLines(stormMetar);
+    expect(metarLines).toHaveLength(1);
+    expect(metarLines[0].filter((s) => s.className)).toEqual([
+      { text: '1 1/2SM', className: 'ifr' },
+      { text: 'BKN009 OVC018CB', className: 'ifr' },
+    ]);
+
+    const gustyMetar = getMockWeather('gusty', nowMs)!.metar!.data![0].rawOb!;
+    expect(parseReportLines(gustyMetar)[0].filter((s) => s.className)).toEqual([
+      { text: '10SM FEW045', className: 'vfr' },
+    ]);
+
+    const rvrMetar =
+      'SPECI KAUS 120153Z AUTO 18015KT 170V230 1/2SM R17L/2400FT FG VV003 08/08 A3001 RMK AO2 TWR VIS 2SM BKN008';
+    expect(parseReportLines(rvrMetar)[0].filter((s) => s.className)).toEqual([
+      { text: '1/2SM', className: 'lifr' },
+      { text: 'VV003', className: 'lifr' },
+    ]);
+
+    const stormLines = parseReportLines(stormTaf);
+    expect(stormLines).toHaveLength(3);
+    expect(stormLines[0].filter((s) => s.className)).toEqual([
+      { text: '3SM', className: 'mvfr' },
+      { text: 'BKN012CB OVC025', className: 'mvfr' },
+    ]);
+    expect(stormLines[1].filter((s) => s.className)).toEqual([
+      { text: '1SM', className: 'ifr' },
+      { text: 'BKN008CB', className: 'ifr' },
+    ]);
+    expect(stormLines[2].filter((s) => s.className)).toEqual([
+      { text: 'P6SM SCT040', className: 'vfr' },
+    ]);
   });
 });

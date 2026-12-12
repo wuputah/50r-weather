@@ -1,3 +1,4 @@
+import clubLogoUrl from '~/assets/club-logo.png?url';
 import { FIELD_TITLE } from '~/config/station';
 import { formatHeaderClock } from '~/lib/time';
 
@@ -7,10 +8,25 @@ interface HeaderBarProps {
   onSleepScreen: () => void;
 }
 
+export function HeaderBrand() {
+  return (
+    <div className="header-brand">
+      <img
+        className="header-logo"
+        src={clubLogoUrl}
+        alt="Lockhart Flying Club logo"
+        width={100}
+        height={100}
+      />
+      <b>{FIELD_TITLE}</b>
+    </div>
+  );
+}
+
 export function HeaderBar({ clockNowMs, onRefreshSweep, onSleepScreen }: HeaderBarProps) {
   return (
     <header>
-      <b>{FIELD_TITLE}</b>
+      <HeaderBrand />
       <div id="controls">
         <button
           id="sweepBtn"

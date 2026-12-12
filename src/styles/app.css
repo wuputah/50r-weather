@@ -38,6 +38,22 @@ header {
   border-bottom: 1px solid #c4a46a;
 }
 
+.header-brand {
+  display: flex;
+  align-items: center;
+  gap: .5em;
+  min-width: 0;
+}
+
+.header-logo {
+  flex: none;
+  width: 2em;
+  height: 2em;
+  border-radius: 50%;
+  display: block;
+  object-fit: contain;
+}
+
 header b {
   font-size: 1.3em;
   letter-spacing: .02em;
@@ -495,19 +511,23 @@ header:hover #controls,
   background: #0d2539;
 }
 
-.forecast .vfr {
+.forecast .vfr,
+.reportbox .vfr {
   color: #00c853;
 }
 
-.forecast .mvfr {
+.forecast .mvfr,
+.reportbox .mvfr {
   color: #2979ff;
 }
 
-.forecast .ifr {
+.forecast .ifr,
+.reportbox .ifr {
   color: #ff4545;
 }
 
-.forecast .lifr {
+.forecast .lifr,
+.reportbox .lifr {
   color: #e040fb;
 }
 
