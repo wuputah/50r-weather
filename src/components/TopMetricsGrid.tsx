@@ -128,8 +128,8 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
         <h2>Wind</h2>
         <div className="windlayout">
           <div className="windleft">
-            <svg className="windgraphic" viewBox="0 0 120 120" aria-label="Wind from reported true direction">
-              <circle cx="60" cy="60" r="47" fill="#0b1c2e" stroke="#7291aa" />
+            <svg className="windgraphic" viewBox="-6 -6 132 132" aria-label="Wind from reported true direction">
+              <circle cx="60" cy="60" r="47" fill="#081523" stroke="rgba(138, 178, 210, 0.45)" />
               {Array.from({ length: 36 }, (_, i) => (
                 <path
                   key={i}

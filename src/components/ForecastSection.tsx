@@ -14,6 +14,25 @@ interface ForecastSectionProps {
   anchorNowMs?: number;
 }
 
+function formatForecastCellText(rowLabel: string, text: string): string {
+  if (rowLabel === 'Ceiling AGL') {
+    const match = text.match(/^(\d+)\s*ft$/);
+    if (match) return `${Number(match[1]).toLocaleString()}'`;
+  }
+  if (rowLabel === 'Visibility SM' && /^\d+\.0$/.test(text)) {
+    return text.slice(0, -2);
+  }
+  return text;
+}
+
+function forecastCellClass(rowLabel: string, text: string, baseClass?: string): string | undefined {
+  if (rowLabel === 'Ceiling AGL' && text === 'None') return 'cell-dim';
+  if (rowLabel === 'Visibility SM' && baseClass === 'vfr') return undefined;
+  if ((rowLabel === 'Precip %' || rowLabel === 'Thunder %') && text === '0%') return 'cell-dim';
+  if (rowLabel === 'Wind speed (kt)' && text.includes('G')) return 'cell-strong';
+  return baseClass || undefined;
+}
+
 export function ForecastSection({ data, nowMs, anchorNowMs = nowMs }: ForecastSectionProps) {
   const startHourMs = nextWholeHourMs(anchorNowMs);
   const gridEntry = data.grid;
@@ -31,22 +50,46 @@ export function ForecastSection({ data, nowMs, anchorNowMs = nowMs }: ForecastSe
     return forecastRowsFromColumns(fallbackCols, startHourMs, FORECAST_DISPLAY_HOURS);
   }, [loadedColumns, startHourMs, data, nowMs, anchorNowMs]);
 
+  const headerRow = rows?.[0];
+  const bodyRows = rows?.slice(1) ?? [];
+
   return (
     <section>
-      <h2>Next 6 hours • NWS forecast</h2>
-      {!rows ? (
+      <h2>Next 6 hours · NWS forecast</h2>
+      {!rows || !headerRow ? (
         <p>{!data.grid?.fetched && !data.grid?.error ? 'Loading forecast…' : 'Forecast unavailable'}</p>
       ) : (
         <table className="forecast">
+          <thead>
+            <tr>
+              <th>{headerRow.label}</th>
+              {headerRow.cells.map((cell, i) => (
+                <th key={i}>{cell.text}</th>
+              ))}
+            </tr>
+          </thead>
           <tbody>
-            {rows.map((row) => (
+            {bodyRows.map((row) => (
               <tr key={row.label}>
                 <th>{row.label}</th>
-                {row.cells.map((cell, i) => (
-                  <td key={i} className={cell.className || undefined}>
-                    {cell.text}
-                  </td>
-                ))}
+                {row.cells.map((cell, i) => {
+                  if (row.label === 'Category') {
+                    return (
+                      <td key={i}>
+                        {cell.className ? (
+                          <span className={`fc-cat ${cell.className}`}>{cell.text}</span>
+                        ) : (
+                          cell.text
+                        )}
+                      </td>
+                    );
+                  }
+                  return (
+                    <td key={i} className={forecastCellClass(row.label, cell.text, cell.className)}>
+                      {formatForecastCellText(row.label, cell.text)}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>

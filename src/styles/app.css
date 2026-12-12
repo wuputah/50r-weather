@@ -142,7 +142,7 @@ h2 {
   gap: .38em;
   margin: .32em 0 .38em;
   min-height: 0;
-  height: 28vh;
+  height: 24.5vh;
 }
 
 .tile,
@@ -150,12 +150,14 @@ section {
   background: #0d1e2f;
   border: 1px solid rgba(138, 178, 210, 0.16);
   border-radius: 10px;
-  padding: .46em .52em;
+  padding: .44em .52em;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 4px 14px rgba(0, 0, 0, 0.28);
 }
 
 .tile {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .tile h2 {
@@ -193,6 +195,11 @@ section {
 .cloudtile {
   display: flex;
   flex-direction: column;
+}
+
+.cloudtile > small {
+  margin-top: auto;
+  padding-top: .25em;
 }
 
 .cloudlist {
@@ -486,6 +493,13 @@ header:hover #controls,
 }
 
 .windleft {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 0;
+  gap: .12em;
   text-align: center;
   min-width: 0;
 }
@@ -493,14 +507,16 @@ header:hover #controls,
 .windtile .windgraphic {
   float: none;
   width: 100%;
-  height: 20vh;
-  max-height: 20vh;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  max-height: 16.5vh;
   margin: 0;
   display: block;
 }
 
 .windvalue {
-  font-size: 1.45em;
+  font-size: 1.38em;
   font-weight: 800;
   color: #5ee3ff;
   line-height: 1.1;
@@ -599,20 +615,35 @@ header:hover #controls,
 
 .forecast td,
 .forecast th {
-  font-size: 1em;
-  padding: .16em .08em;
+  font-size: .98em;
+  padding: .22em .1em;
 }
 
 .forecast td {
   white-space: normal;
 }
 
-.forecast tr:nth-child(even) {
+.forecast thead tr {
+  background: #081523;
+}
+
+.forecast thead th {
+  color: #b8cfe2;
+  font-weight: 700;
+  border-bottom-color: rgba(138, 178, 210, 0.22);
+}
+
+.forecast tbody tr:nth-child(even) {
   background: rgba(255, 255, 255, 0.025);
 }
 
-.forecast tr:first-child {
-  background: #081523;
+.cell-dim {
+  color: #5e7c96;
+}
+
+.cell-strong {
+  color: #eef4f9;
+  font-weight: 700;
 }
 
 .forecast .vfr,
@@ -634,6 +665,21 @@ header:hover #controls,
 .reportbox .lifr {
   color: #e040fb;
 }
+
+.forecast .fc-cat {
+  display: inline-block;
+  padding: .1em .45em;
+  border-radius: 4px;
+  font-size: .78em;
+  font-weight: 700;
+  letter-spacing: .03em;
+  color: #ffffff;
+}
+
+.forecast .fc-cat.vfr { background: #147a3d; }
+.forecast .fc-cat.mvfr { background: #1e56a0; }
+.forecast .fc-cat.ifr { background: #a82834; }
+.forecast .fc-cat.lifr { background: #812b78; }
 
 .forecast .precip {
   color: #83c8ff;
@@ -679,36 +725,99 @@ header:hover #controls,
 }
 
 .daylight > div {
-  line-height: 1.55;
-  font-size: .92em;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  font-size: .9em;
 }
 
 .daylight .solarline {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: .3em;
   white-space: nowrap;
+  padding: .18em .05em;
+  border-bottom: 1px solid rgba(138, 178, 210, 0.1);
+  font-variant-numeric: tabular-nums;
+}
+
+.daylight .solarline:last-child {
+  border-bottom: 0;
+}
+
+.daylight .solarline span {
+  color: #9bb6cd;
 }
 
 .bottomreports table {
   width: 100%;
   font-size: .88em;
+  font-variant-numeric: tabular-nums;
 }
 
-.bottomreports td {
-  padding: .2em .08em;
+.alofttable thead th {
+  background: #081523;
+  color: #8cb0ce;
+  font-size: .84em;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  border-bottom-color: rgba(138, 178, 210, 0.22);
+}
+
+.alofttable tbody tr:nth-child(even) {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.alofttable td:first-child {
+  color: #9bb6cd;
+  font-weight: 600;
+}
+
+.bottomreports td,
+.bottomreports th {
+  padding: .24em .1em;
+}
+
+.reportbox {
+  display: flex;
+  flex-direction: column;
+}
+
+.report-wells {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .36em;
+}
+
+.report-well {
+  background: #081523;
+  border: 1px solid rgba(138, 178, 210, 0.12);
+  border-radius: 7px;
+  padding: .34em .5em;
+}
+
+.report-tag {
+  display: inline-block;
+  font-size: .68em;
+  font-weight: 700;
+  letter-spacing: .09em;
+  color: #7da6c6;
+  margin-bottom: .18em;
 }
 
 .reportbox pre {
-  font-size: .83em;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
-.bottomreports pre {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .8em;
+  line-height: 1.36;
+  color: #dceaf5;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  font-size: .88em;
 }
 
 /* Radar panel */

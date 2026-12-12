@@ -47,8 +47,16 @@ export function RawReportsSection({ metar, data, nowMs }: RawReportsSectionProps
   return (
     <section className="reportbox">
       <h2>Raw aviation reports</h2>
-      <ReportPre text={metarRaw} fallback="METAR unavailable" />
-      <ReportPre text={taf} fallback={tafFallback} />
+      <div className="report-wells">
+        <div className="report-well">
+          <span className="report-tag">METAR</span>
+          <ReportPre text={metarRaw} fallback="METAR unavailable" />
+        </div>
+        <div className="report-well">
+          <span className="report-tag">TAF</span>
+          <ReportPre text={taf} fallback={tafFallback} />
+        </div>
+      </div>
     </section>
   );
 }

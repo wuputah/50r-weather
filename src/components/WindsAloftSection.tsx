@@ -10,8 +10,8 @@ export function WindsAloftSection({ data, nowMs }: WindsAloftSectionProps) {
   const rows = computeAloftRows(data, nowMs);
 
   return (
-    <section>
-      <h2>Winds aloft • GFS / MSL</h2>
+    <section className="aloftbox">
+      <h2>Winds aloft · GFS / MSL</h2>
       <div>
         {!rows ? (
           !data.aloft?.fetched && !data.aloft?.error ? (
@@ -20,24 +20,28 @@ export function WindsAloftSection({ data, nowMs }: WindsAloftSectionProps) {
             'Unavailable'
           )
         ) : (
-          <table>
-            <tbody>
+          <table className="alofttable">
+            <thead>
               <tr>
                 <th>MSL ft</th>
                 <th>°T</th>
                 <th>kt</th>
                 <th>°C</th>
               </tr>
+            </thead>
+            <tbody>
               {rows.map((row) =>
                 row.dirDeg === null ? (
                   <tr key={row.altitudeFt}>
                     <td>{row.altitudeFt.toLocaleString()}</td>
-                    <td colSpan={3}>Unavailable</td>
+                    <td colSpan={3} className="cell-dim">
+                      Unavailable
+                    </td>
                   </tr>
                 ) : (
                   <tr key={row.altitudeFt}>
                     <td>{row.altitudeFt.toLocaleString()}</td>
-                    <td>{row.dirDeg}°</td>
+                    <td>{String(row.dirDeg).padStart(3, '0')}°</td>
                     <td>{row.speedKt}</td>
                     <td>{row.tempC}°</td>
                   </tr>
