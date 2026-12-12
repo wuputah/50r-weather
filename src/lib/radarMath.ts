@@ -238,7 +238,14 @@ const CAT_COLORS: Partial<Record<FlightCategory, string>> = {
 export const DEFAULT_RADAR_ZOOM = 8;
 export const RADAR_RANGE_RINGS_NM = [25, 50, 100] as const;
 export const DEFAULT_RING_RADIUS_NM = 100;
+export const DEFAULT_TRAFFIC_RING_RADIUS_NM = 50;
 export const DEFAULT_RING_FILL_RATIO = 0.84;
+
+export type MapLayerMode = 'radar' | 'traffic';
+
+export function getDefaultRingRadiusNm(layer: MapLayerMode): number {
+  return layer === 'traffic' ? DEFAULT_TRAFFIC_RING_RADIUS_NM : DEFAULT_RING_RADIUS_NM;
+}
 export const MIN_RADAR_ZOOM = 6;
 export const MAX_RADAR_ZOOM = 12;
 export const MIN_TILE_ZOOM = 6;
@@ -364,12 +371,16 @@ export function getVisibleTileRange(
 export function computeDefaultRadarZoom(
   viewportW: number,
   viewportH: number,
-  centerLat = FIELD_LAT
+  centerLat = FIELD_LAT,
+  ringRadiusNm = DEFAULT_RING_RADIUS_NM
 ): number {
   const minDim = Math.min(viewportW, viewportH);
-  if (minDim <= 0) return DEFAULT_RADAR_ZOOM;
+  if (minDim <= 0) {
+    const fallbackDelta = ringRadiusNm > 0 ? Math.log2(DEFAULT_RING_RADIUS_NM / ringRadiusNm) : 0;
+    return clampRadarZoom(DEFAULT_RADAR_ZOOM + fallbackDelta);
+  }
   const targetDiameterPx = minDim * DEFAULT_RING_FILL_RATIO;
-  const ringNmDiameter = DEFAULT_RING_RADIUS_NM * 2;
+  const ringNmDiameter = ringRadiusNm * 2;
   const worldForRing =
     (targetDiameterPx * 21600 * Math.cos((centerLat * Math.PI) / 180)) / ringNmDiameter;
   return clampRadarZoom(Math.log2(worldForRing / 256));

@@ -9,11 +9,13 @@ import {
   computeDefaultRadarZoom,
   DEFAULT_RADAR_ZOOM,
   findHoveredTarget,
+  getDefaultRingRadiusNm,
   getVisibleTileRange,
   panCenterByDelta,
   RADAR_RANGE_RINGS_NM,
   zoomAroundPoint,
   type HoveredRadarHit,
+  type MapLayerMode,
   type VisibleTileRange,
 } from '~/lib/radarMath';
 import { drawRadarScene, esriTileUrl, radarTileUrl } from '~/lib/radarRenderer';
@@ -35,8 +37,6 @@ const ZOOM_TWEEN_MS = 180;
 const HOME_TWEEN_MS = 240;
 const INERTIA_TAU_MS = 140;
 const INERTIA_MIN_SPEED = 0.03;
-
-type MapLayerMode = 'radar' | 'traffic';
 
 interface RadarFrameSpec {
   key: string;
@@ -161,6 +161,7 @@ export function RadarPanel({
 
   const activeLayerRef = useRef<MapLayerMode>(activeLayer);
   activeLayerRef.current = activeLayer;
+  const prevLayerRef = useRef<MapLayerMode>(activeLayer);
 
   const trafficFilterRef = useRef<TrafficFilterMode>(trafficFilter);
   trafficFilterRef.current = trafficFilter;
@@ -656,7 +657,12 @@ export function RadarPanel({
       startZoom: cameraRef.current.zoom,
       targetLat: FIELD_LAT,
       targetLon: FIELD_LON,
-      targetZoom: computeDefaultRadarZoom(width, height),
+      targetZoom: computeDefaultRadarZoom(
+        width,
+        height,
+        FIELD_LAT,
+        getDefaultRingRadiusNm(activeLayerRef.current)
+      ),
       startTime: performance.now(),
       durationMs: HOME_TWEEN_MS,
     });
@@ -710,7 +716,12 @@ export function RadarPanel({
       if (width > 0 && height > 0) {
         viewportRef.current = { width, height, dpr };
         if (autoZoomRef.current && animStateRef.current?.kind !== 'zoom') {
-          const fitted = computeDefaultRadarZoom(width, height);
+          const fitted = computeDefaultRadarZoom(
+            width,
+            height,
+            FIELD_LAT,
+            getDefaultRingRadiusNm(activeLayerRef.current)
+          );
           cameraRef.current.zoom = fitted;
           if (animStateRef.current?.kind === 'panTo') {
             animStateRef.current.targetZoom = fitted;
@@ -788,6 +799,37 @@ export function RadarPanel({
       setHoveredHit((prev) => (prev?.kind === 'aircraft' ? null : prev));
     }
   }, [activeLayer]);
+
+  // Adjust auto-fit zoom between 100 NM (radar) and 50 NM (traffic) on layer switch
+  useEffect(() => {
+    if (awcMode) return;
+    const prev = prevLayerRef.current;
+    prevLayerRef.current = activeLayer;
+    if (prev === activeLayer || !autoZoomRef.current) return;
+
+    const { width, height } = viewportRef.current;
+    if (width <= 0 || height <= 0) return;
+
+    const targetZoom = computeDefaultRadarZoom(
+      width,
+      height,
+      FIELD_LAT,
+      getDefaultRingRadiusNm(activeLayer)
+    );
+    if (Math.abs(targetZoom - cameraRef.current.zoom) < 1e-4) return;
+
+    startCameraAnim({
+      kind: 'zoom',
+      startLat: cameraRef.current.lat,
+      startLon: cameraRef.current.lon,
+      startZoom: cameraRef.current.zoom,
+      targetZoom,
+      anchorX: width / 2,
+      anchorY: height / 2,
+      startTime: performance.now(),
+      durationMs: HOME_TWEEN_MS,
+    });
+  }, [activeLayer, awcMode, startCameraAnim]);
 
   // Reset phase timer when waking from sleep or leaving AWC mode
   useEffect(() => {
@@ -933,7 +975,12 @@ export function RadarPanel({
         cameraRef.current = {
           lat: FIELD_LAT,
           lon: FIELD_LON,
-          zoom: computeDefaultRadarZoom(width, height),
+          zoom: computeDefaultRadarZoom(
+            width,
+            height,
+            FIELD_LAT,
+            getDefaultRingRadiusNm('radar')
+          ),
         };
         onCollapseRef.current();
         updateStamp();
