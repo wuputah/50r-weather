@@ -325,7 +325,7 @@ describe('NWS forecast, GFS winds aloft, weather decode, solar', () => {
 
   it('computes ordered NOAA solar events for 50R', () => {
     const events = getSolarTimes(Date.UTC(2026, 11, 11, 18, 0, 0));
-    expect(events.map((e) => e.label)).toEqual(['Civil dawn', 'Sunrise', 'Sunset', 'Civil dusk']);
+    expect(events.map((e) => e.label)).toEqual(['Dawn', 'Sunrise', 'Sunset', 'Dusk']);
     expect(events[0].timestampMs).toBeLessThan(events[1].timestampMs);
     expect(events[1].timestampMs).toBeLessThan(events[2].timestampMs);
     expect(events[2].timestampMs).toBeLessThan(events[3].timestampMs);
@@ -339,9 +339,9 @@ describe('NWS forecast, GFS winds aloft, weather decode, solar', () => {
     const preDawn = getSolarCountdown(dawn.timestampMs - 90 * 60_000);
     expect(preDawn).toMatchObject({
       phaseLabel: 'NIGHT',
-      nextEventLabel: 'Civil dawn',
+      nextEventLabel: 'Dawn',
       tone: 'night',
-      countdownText: 'Civil dawn in 1h 30m',
+      countdownText: 'Dawn in 1h 30m',
     });
 
     const morningTwilight = getSolarCountdown(sunrise.timestampMs - 15 * 60_000);
@@ -371,17 +371,17 @@ describe('NWS forecast, GFS winds aloft, weather decode, solar', () => {
     const eveningTwilight = getSolarCountdown(dusk.timestampMs - 10 * 60_000);
     expect(eveningTwilight).toMatchObject({
       phaseLabel: 'TWILIGHT',
-      nextEventLabel: 'Civil dusk',
+      nextEventLabel: 'Dusk',
       tone: 'warning',
-      countdownText: 'Civil dusk in 10m',
+      countdownText: 'Dusk in 10m',
     });
 
     const postDusk = getSolarCountdown(dusk.timestampMs + 60 * 60_000);
     expect(postDusk.phaseLabel).toBe('NIGHT');
-    expect(postDusk.nextEventLabel).toBe('Civil dawn');
+    expect(postDusk.nextEventLabel).toBe('Dawn');
     expect(postDusk.tone).toBe('night');
     expect(postDusk.remainingMs).toBe(nextDawn.timestampMs - (dusk.timestampMs + 60 * 60_000));
-    expect(postDusk.countdownText).toMatch(/^Civil dawn in \d+h/);
+    expect(postDusk.countdownText).toMatch(/^Dawn in \d+h/);
   });
 
   it('resolves sky-cover & day/night weather tile icons when no weather is reported', () => {

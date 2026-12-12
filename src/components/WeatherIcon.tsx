@@ -237,3 +237,54 @@ export function WeatherIcon({ kind, className }: { kind: WeatherIconKind; classN
     </svg>
   );
 }
+
+function SolarArrow({ direction, color }: { direction: 'up' | 'down'; color: string }) {
+  const tipPath = direction === 'up' ? 'M7.6 5.6L10 3.2L12.4 5.6' : 'M7.6 5.6L10 8L12.4 5.6';
+  return (
+    <g fill="none" stroke={color} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10 3.2V8" />
+      <path d={tipPath} />
+    </g>
+  );
+}
+
+export function SolarEventIcon({ label, className }: { label: string; className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M2 14.5H18" stroke="#6f8fc2" strokeWidth="1.6" strokeLinecap="round" />
+
+      {label === 'Dawn' && (
+        <>
+          <path d="M6 14.5A4 4 0 0 1 14 14.5" fill="rgba(246, 184, 107, 0.3)" stroke="#f6b86b" strokeWidth="1.4" />
+          <g stroke="#b79cff" strokeWidth="1.5" strokeLinecap="round">
+            <path d="M10 5.8V8" />
+            <path d="M6.2 7.6L7.5 9.2" />
+            <path d="M13.8 7.6L12.5 9.2" />
+          </g>
+        </>
+      )}
+
+      {label === 'Sunrise' && (
+        <>
+          <path d="M5.5 14.5A4.5 4.5 0 0 1 14.5 14.5Z" fill="#ffd54f" />
+          <SolarArrow direction="up" color="#ffd54f" />
+        </>
+      )}
+
+      {label === 'Sunset' && (
+        <>
+          <path d="M5.5 14.5A4.5 4.5 0 0 1 14.5 14.5Z" fill="#ff9e43" />
+          <SolarArrow direction="down" color="#ff9e43" />
+        </>
+      )}
+
+      {label === 'Dusk' && (
+        <>
+          <path d="M6.2 14.5A3.8 3.8 0 0 1 13.8 14.5" fill="rgba(125, 166, 240, 0.22)" stroke="#88a8df" strokeWidth="1.4" />
+          <path d="M10.5 3.2A3.8 3.8 0 1 0 14.3 7A2.7 2.7 0 0 1 10.5 3.2Z" fill="#cfe3fb" />
+          <circle cx="15.2" cy="4.3" r="1" fill="#ffd54f" />
+        </>
+      )}
+    </svg>
+  );
+}

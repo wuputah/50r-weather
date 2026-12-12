@@ -65,10 +65,10 @@ export function getSolarTimes(nowMs = Date.now(), dayOffset = 0): SolarEvent[] {
   });
 
   const events: Array<[string, number]> = [
-    ['Civil dawn', t[2]],
+    ['Dawn', t[2]],
     ['Sunrise', t[0]],
     ['Sunset', t[1]],
-    ['Civil dusk', t[3]],
+    ['Dusk', t[3]],
   ];
 
   return events.map(([label, ts]) => ({

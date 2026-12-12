@@ -186,6 +186,14 @@ section {
   margin: .1em 0;
 }
 
+.tile .value-secondary {
+  font-size: .52em;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-left: .28em;
+  letter-spacing: 0;
+}
+
 .tile small {
   display: block;
   overflow-wrap: anywhere;
@@ -941,31 +949,89 @@ header:hover #controls,
   font-size: .76em;
 }
 
-.daylight > div {
-  flex: 1;
+.daylight {
   display: flex;
   flex-direction: column;
-  justify-content: space-evenly;
-  font-size: .9em;
+}
+
+.solarhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35em;
+  margin: 0 0 .35em;
+}
+
+.solarhead h2 {
+  margin: 0;
+}
+
+.solar-span {
+  font-size: .64em;
+  font-weight: 700;
+  letter-spacing: .04em;
+  font-variant-numeric: tabular-nums;
+  padding: .14em .42em;
+  border-radius: 999px;
+  color: var(--text-muted);
+  background: rgba(122, 162, 232, 0.14);
+  border: 1px solid var(--border-control);
+}
+
+.daylight .solarlist {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .26em;
 }
 
 .daylight .solarline {
+  flex: 1;
+  min-height: 0;
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
-  gap: .3em;
+  align-items: center;
+  gap: .35em;
   white-space: nowrap;
-  padding: .18em .05em;
-  border-bottom: 1px solid var(--border-well);
+  padding: 0 .48em;
+  border-radius: 6px;
+  background: var(--bg-well);
+  border: 1px solid var(--border-well);
+  font-size: .88em;
   font-variant-numeric: tabular-nums;
 }
 
-.daylight .solarline:last-child {
-  border-bottom: 0;
+.daylight .solarline.past {
+  opacity: 0.66;
 }
 
-.daylight .solarline span {
+.daylight .solarline.next {
+  background: rgba(124, 176, 255, 0.1);
+  border-color: rgba(124, 176, 255, 0.45);
+}
+
+.daylight .solarkind {
+  display: inline-flex;
+  align-items: center;
+  gap: .35em;
   color: var(--text-muted);
+}
+
+.daylight .solarline.next .solarkind {
+  color: #dce9ff;
+}
+
+.daylight .solaricon {
+  width: 1.25em;
+  height: 1.25em;
+  flex: none;
+  display: block;
+}
+
+.daylight .solarline b {
+  color: var(--text-primary);
+  font-weight: 700;
 }
 
 .bottomreports table {

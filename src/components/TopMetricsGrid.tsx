@@ -12,7 +12,7 @@ import {
   windColor,
   windReadoutColor,
 } from '~/lib/aviation';
-import { WeatherIcon } from '~/components/WeatherIcon';
+import { SolarEventIcon, WeatherIcon } from '~/components/WeatherIcon';
 import { getSolarTimes } from '~/lib/solar';
 import { fmt, num } from '~/lib/time';
 import type { MetarObservation } from '~/types/weather';
@@ -25,6 +25,10 @@ interface TopMetricsGridProps {
 
 function fmtEstAlt(z: number): string {
   return z <= FIELD_ELEV_FT ? 'Surface' : `${z.toLocaleString()}'`;
+}
+
+function toFahrenheitLabel(c: number | null | undefined): string | undefined {
+  return num(c) ? `${Math.round((c * 9) / 5 + 32)}°F` : undefined;
 }
 
 export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
@@ -40,11 +44,15 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
 
   const condAlt = condensationAltitude(metar);
   const freezeAlt = freezingAltitude(metar);
+  const tempSecondary = metar ? toFahrenheitLabel(metar.temp) : undefined;
+  const dewpSecondary = metar ? toFahrenheitLabel(metar.dewp) : undefined;
+
   const tempLines = metar
-    ? [
-        num(metar.temp) ? `${Math.round((metar.temp * 9) / 5 + 32)}°F` : 'Temperature unavailable',
-        freezeAlt !== null && freezeAlt <= 18000 ? `Est. freezing alt: ${fmtEstAlt(freezeAlt)}` : '',
-      ]
+    ? num(metar.temp)
+      ? freezeAlt !== null && freezeAlt <= 18000
+        ? `Est. freezing alt: ${fmtEstAlt(freezeAlt)}`
+        : ''
+      : 'Temperature unavailable'
     : 'Observation unavailable';
 
   const dewpLines = metar
@@ -77,6 +85,15 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
   const { cards, calmOrVariable } = computeRunwayCards(metar);
   const favoredRwy = cards.find((c) => c.favored || c.preferred)?.rwy ?? null;
   const solarEvents = getSolarTimes(nowMs);
+  const sunriseTs = solarEvents[1]?.timestampMs;
+  const sunsetTs = solarEvents[2]?.timestampMs;
+  const daylightMin =
+    num(sunriseTs) && num(sunsetTs) && sunsetTs > sunriseTs
+      ? Math.round((sunsetTs - sunriseTs) / 60_000)
+      : null;
+  const daylightSpan =
+    daylightMin !== null ? `${Math.floor(daylightMin / 60)}h ${daylightMin % 60}m` : '';
+  const nextSolarLabel = solarEvents.find((ev) => ev.timestampMs > nowMs)?.label ?? null;
 
   return (
     <div className="grid">
@@ -252,11 +269,13 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
         <Tile
           title="Temp"
           value={metar && num(metar.temp) ? fmt(metar.temp, '°C') : '—'}
+          secondaryValue={tempSecondary}
           sublines={tempLines}
         />
         <Tile
           title="Dewpoint"
           value={metar && num(metar.dewp) ? fmt(metar.dewp, '°C') : '—'}
+          secondaryValue={dewpSecondary}
           sublines={dewpLines}
         />
       </div>
@@ -271,14 +290,24 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
       </div>
 
       <div className="tile daylight">
-        <h2>Daylight</h2>
-        <div>
-          {solarEvents.map((ev) => (
-            <div className="solarline" key={ev.label}>
-              <span>{ev.label}</span>
-              <b>{ev.timeFormatted}</b>
-            </div>
-          ))}
+        <div className="solarhead">
+          <h2>Daylight</h2>
+          {daylightSpan && <span className="solar-span">{daylightSpan}</span>}
+        </div>
+        <div className="solarlist">
+          {solarEvents.map((ev) => {
+            const stateClass =
+              ev.label === nextSolarLabel ? ' next' : ev.timestampMs <= nowMs ? ' past' : '';
+            return (
+              <div className={`solarline${stateClass}`} key={ev.label}>
+                <span className="solarkind">
+                  <SolarEventIcon label={ev.label} className="solaricon" />
+                  <span>{ev.label}</span>
+                </span>
+                <b>{ev.timeFormatted}</b>
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>
