@@ -11,9 +11,10 @@ import {
   windColor,
   windReadoutColor,
 } from '~/lib/aviation';
+import { WeatherIcon } from '~/components/WeatherIcon';
 import { getSolarTimes } from '~/lib/solar';
 import { fmt, num } from '~/lib/time';
-import { decodeWeather } from '~/lib/wxDecode';
+import { classifyWeatherVisual, decodeWeather } from '~/lib/wxDecode';
 import type { MetarObservation } from '~/types/weather';
 
 interface TopMetricsGridProps {
@@ -31,6 +32,7 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
   const wxRaw = typeof metar?.wxString === 'string' ? metar.wxString.trim() : '';
   const hasWeatherTile = Boolean(wxRaw) && wxRaw.toUpperCase() !== 'NSW';
   const wxDecoded = hasWeatherTile ? decodeWeather(wxRaw) : '';
+  const wxVisual = hasWeatherTile ? classifyWeatherVisual(wxRaw) : null;
 
   const visSub = metar
     ? hasWeatherTile
@@ -118,11 +120,16 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
 
       <div className={`tilestack${hasWeatherTile ? ' compact-top' : ''}`}>
         <Tile title="Visibility" value={metar?.visib != null ? `${metar.visib} SM` : '—'} sublines={visSub} />
-        {hasWeatherTile && (
-          <div className="tile weathertile">
-            <h2>Weather</h2>
-            <div className="wxtext">{wxDecoded || wxRaw}</div>
-            {wxDecoded && wxDecoded.toLowerCase() !== wxRaw.toLowerCase() && <small>{wxRaw}</small>}
+        {hasWeatherTile && wxVisual && (
+          <div className={`tile weathertile${wxVisual.serious ? ' wx-serious' : ''}`}>
+            <div className="wxhead">
+              <h2>Weather</h2>
+              <span className={`wx-code${wxVisual.serious ? ' serious' : ''}`}>{wxRaw}</span>
+            </div>
+            <div className="wxbody">
+              <WeatherIcon kind={wxVisual.icon} className="wxgraphic" />
+              <div className="wxtext">{wxDecoded || wxRaw}</div>
+            </div>
           </div>
         )}
       </div>

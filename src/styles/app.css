@@ -287,14 +287,75 @@ section {
 .weathertile {
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+
+.weathertile.wx-serious {
+  background: linear-gradient(180deg, rgba(255, 167, 38, 0.08) 0%, #0d1e2f 100%);
+  border-color: rgba(255, 193, 7, 0.42);
+}
+
+.wxhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .3em;
+  margin: 0 0 .18em;
+}
+
+.wxhead h2 {
+  margin: 0;
+}
+
+.wx-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .64em;
+  font-weight: 700;
+  padding: .12em .38em;
+  border-radius: 4px;
+  color: #a9c2d8;
+  background: rgba(138, 178, 210, 0.12);
+  border: 1px solid rgba(138, 178, 210, 0.24);
+  white-space: nowrap;
+  max-width: 62%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wx-code.serious {
+  color: #ffd966;
+  background: rgba(255, 167, 38, 0.22);
+  border-color: rgba(255, 193, 7, 0.65);
+}
+
+.wxbody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .18em;
+  text-align: center;
+}
+
+.wxgraphic {
+  width: 2.35em;
+  height: 2.35em;
+  flex: none;
+  display: block;
 }
 
 .weathertile .wxtext {
-  font-size: 1.08em;
+  font-size: .88em;
   font-weight: 700;
-  line-height: 1.22;
-  margin: .12em 0;
+  line-height: 1.16;
+  margin: 0;
   overflow-wrap: break-word;
+}
+
+.weathertile.wx-serious .wxtext {
+  color: #ffe9ad;
 }
 
 table {

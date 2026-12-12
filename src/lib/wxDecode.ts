@@ -140,3 +140,62 @@ export function decodeWeather(wx: string | null | undefined): string {
   const text = items.join(', ');
   return text[0].toUpperCase() + text.slice(1);
 }
+
+export type WeatherIconKind =
+  | 'tornado'
+  | 'thunderstorm'
+  | 'squalls'
+  | 'freezing'
+  | 'snow'
+  | 'rain'
+  | 'smoke'
+  | 'fog'
+  | 'generic';
+
+export interface WeatherVisual {
+  icon: WeatherIconKind;
+  serious: boolean;
+}
+
+const WX_ICON_RULES: ReadonlyArray<{
+  icon: WeatherIconKind;
+  match: (p: ParsedWxToken) => boolean;
+}> = [
+  { icon: 'tornado', match: (p) => p.phenoms.includes('FC') },
+  { icon: 'thunderstorm', match: (p) => p.hasTS },
+  { icon: 'squalls', match: (p) => p.phenoms.includes('SQ') },
+  {
+    icon: 'freezing',
+    match: (p) =>
+      p.descriptors.includes('FZ') || p.phenoms.some((c) => c === 'GR' || c === 'GS' || c === 'PL'),
+  },
+  { icon: 'snow', match: (p) => p.phenoms.some((c) => c === 'SN' || c === 'SG' || c === 'IC') },
+  {
+    icon: 'rain',
+    match: (p) => p.hasSH || p.phenoms.some((c) => c === 'RA' || c === 'DZ' || c === 'UP'),
+  },
+  {
+    icon: 'smoke',
+    match: (p) =>
+      p.phenoms.some(
+        (c) =>
+          c === 'FU' ||
+          c === 'VA' ||
+          c === 'SS' ||
+          c === 'DS' ||
+          c === 'DU' ||
+          c === 'SA' ||
+          c === 'PO' ||
+          c === 'HZ'
+      ),
+  },
+  { icon: 'fog', match: (p) => p.phenoms.some((c) => c === 'FG' || c === 'BR' || c === 'PY') },
+];
+
+export function classifyWeatherVisual(wx: string | null | undefined): WeatherVisual {
+  const tokens = typeof wx === 'string' ? wx.trim().split(/\s+/).filter(Boolean) : [];
+  const parsed = tokens.map(parseWxToken).filter((p): p is ParsedWxToken => p !== null);
+  const serious = tokens.some(isSeriousWxToken);
+  const rule = WX_ICON_RULES.find((r) => parsed.some(r.match));
+  return { icon: rule ? rule.icon : 'generic', serious };
+}

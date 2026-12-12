@@ -23,7 +23,12 @@ import {
 import { getMockWeather } from '~/lib/mock';
 import { getSolarCountdown, getSolarTimes } from '~/lib/solar';
 import { formatHeaderClockParts } from '~/lib/time';
-import { decodeWeather, decodeWxToken, isSeriousWxToken } from '~/lib/wxDecode';
+import {
+  classifyWeatherVisual,
+  decodeWeather,
+  decodeWxToken,
+  isSeriousWxToken,
+} from '~/lib/wxDecode';
 import type { MetarObservation, WeatherCache } from '~/types/weather';
 
 describe('parseClouds & flightCat', () => {
@@ -306,6 +311,15 @@ describe('NWS forecast, GFS winds aloft, weather decode, solar', () => {
     expect(decodeWeather('+TSRA BR')).toBe('Thunderstorm with heavy rain, mist');
     expect(decodeWeather('VCSH')).toBe('Showers in vicinity');
     expect(decodeWeather('FZRA')).toBe('Freezing rain');
+
+    expect(classifyWeatherVisual('+TSRA BR')).toEqual({ icon: 'thunderstorm', serious: true });
+    expect(classifyWeatherVisual('+FC FG')).toEqual({ icon: 'tornado', serious: true });
+    expect(classifyWeatherVisual('SQ BR')).toEqual({ icon: 'squalls', serious: true });
+    expect(classifyWeatherVisual('FZRA BR')).toEqual({ icon: 'freezing', serious: true });
+    expect(classifyWeatherVisual('-SN BR')).toEqual({ icon: 'snow', serious: false });
+    expect(classifyWeatherVisual('-RA BR')).toEqual({ icon: 'rain', serious: false });
+    expect(classifyWeatherVisual('FU HZ')).toEqual({ icon: 'smoke', serious: true });
+    expect(classifyWeatherVisual('FG')).toEqual({ icon: 'fog', serious: false });
   });
 
   it('computes ordered NOAA solar events for 50R', () => {
