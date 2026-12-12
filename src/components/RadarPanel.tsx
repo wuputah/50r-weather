@@ -139,6 +139,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
   const frameIndexRef = useRef(0);
   const lastActivityRef = useRef<number>(Date.now());
   const lastSyncSigRef = useRef<string | null>(null);
+  const lastErrorRetryCheckRef = useRef<number>(0);
   const drawRafRef = useRef<number | null>(null);
   const animRafRef = useRef<number | null>(null);
   const animStateRef = useRef<CameraAnim | null>(null);
@@ -148,6 +149,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
   const dragDistanceRef = useRef(0);
   const wasDraggedRef = useRef(false);
   const saveZoomTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const radarMeta = fresh(data, 'radar', 1800, nowMs);
   const radarValidStr = radarMeta?.meta?.valid;
@@ -174,6 +176,27 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
 
   const markActivity = useCallback(() => {
     lastActivityRef.current = Date.now();
+  }, []);
+
+  const clearHoveredHit = useCallback(() => {
+    setHoveredHit((prev) => (prev === null ? prev : null));
+  }, []);
+
+  const updateHoveredHit = useCallback((hit: HoveredStationHit | null) => {
+    setHoveredHit((prev) => {
+      if (prev === null && hit === null) return prev;
+      if (
+        prev &&
+        hit &&
+        prev.s.id === hit.s.id &&
+        prev.s.m?.obsTime === hit.s.m?.obsTime &&
+        Math.abs(prev.boxX - hit.boxX) < 0.5 &&
+        Math.abs(prev.boxY - hit.boxY) < 0.5
+      ) {
+        return prev;
+      }
+      return hit;
+    });
   }, []);
 
   const scheduleSaveZoom = useCallback((z: number) => {
@@ -240,7 +263,6 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
       const cam = cameraRef.current;
       const tileZ = chooseTileZoom(cam.zoom);
       const range = getVisibleTileRange(cam.lat, cam.lon, cam.zoom, width, height, tileZ, 0);
-      const marginRange = getVisibleTileRange(cam.lat, cam.lon, cam.zoom, width, height, tileZ, 1);
 
       const frames = radarFramesRef.current;
       const { frame: activeFrame, index: activeIdx } = getActiveFrame();
@@ -250,17 +272,22 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
         Date.now() - activeFrame.t.getTime() <= RADAR_STALE_MS;
 
       const framesSig = frames.length ? frames[frames.length - 1].key : 'none';
+      const modeSig = pausedRef.current ? `paused:${activeFrame?.key ?? 'none'}` : 'play';
       const sig = [
         tileZ,
         range.minX,
         range.maxX,
         range.minY,
         range.maxY,
-        activeNotStale ? activeFrame.key : 'stale',
-        framesSig,
+        activeNotStale ? framesSig : 'stale',
+        modeSig,
       ].join('|');
 
-      if (!force && lastSyncSigRef.current === sig) return;
+      const now = Date.now();
+      const dueErrorRetry =
+        now - lastErrorRetryCheckRef.current >= 60_000 && cache.hasDueErrors(now);
+      if (!force && !dueErrorRetry && lastSyncSigRef.current === sig) return;
+      if (dueErrorRetry) lastErrorRetryCheckRef.current = now;
       lastSyncSigRef.current = sig;
 
       const requests: TileRequest[] = [];
@@ -268,20 +295,10 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
         layer: string,
         r: VisibleTileRange,
         priority: number,
-        urlBuilder: (x: number, y: number) => string,
-        skipRange?: VisibleTileRange
+        urlBuilder: (x: number, y: number) => string
       ) => {
         for (let y = r.minY; y <= r.maxY; y++) {
           for (let x = r.minX; x <= r.maxX; x++) {
-            if (
-              skipRange &&
-              x >= skipRange.minX &&
-              x <= skipRange.maxX &&
-              y >= skipRange.minY &&
-              y <= skipRange.maxY
-            ) {
-              continue;
-            }
             const wx = wrapTileX(x, tileZ);
             requests.push({
               key: tileKey(layer, tileZ, wx, y),
@@ -301,32 +318,35 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
         ['labels', 'World_Dark_Gray_Reference'],
       ] as const) {
         pushGrid(layer, range, 0, (x, y) => esriTileUrl(service, tileZ, x, y));
-        pushGrid(layer, marginRange, 19, (x, y) => esriTileUrl(service, tileZ, x, y), range);
       }
 
       if (activeNotStale && activeFrame) {
         pushGrid(activeFrame.layer, range, 1, (x, y) => radarTileUrl(activeFrame.key, tileZ, x, y));
 
-        // Prefetch remaining radar timestamps in playback order
-        for (let offset = 1; offset < frames.length; offset++) {
-          const f = frames[(activeIdx + offset) % frames.length];
-          if (Date.now() - f.t.getTime() > RADAR_STALE_MS) continue;
-          pushGrid(f.layer, range, 2 + offset, (x, y) => radarTileUrl(f.key, tileZ, x, y));
+        // Prefetch remaining visible radar timestamps in playback order (skipped while paused)
+        if (!pausedRef.current) {
+          for (let offset = 1; offset < frames.length; offset++) {
+            const f = frames[(activeIdx + offset) % frames.length];
+            if (Date.now() - f.t.getTime() > RADAR_STALE_MS) continue;
+            pushGrid(f.layer, range, 2 + offset, (x, y) => radarTileUrl(f.key, tileZ, x, y));
+          }
         }
-
-        // Prefetch a 1-tile pan ring around the viewport for instant short pans
-        pushGrid(
-          activeFrame.layer,
-          marginRange,
-          20,
-          (x, y) => radarTileUrl(activeFrame.key, tileZ, x, y),
-          range
-        );
       }
 
       cache.syncDesired(requests);
     },
     [getActiveFrame]
+  );
+
+  const scheduleSyncTiles = useCallback(
+    (delayMs = 180) => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = setTimeout(() => {
+        syncTimerRef.current = null;
+        syncTiles(false);
+      }, delayMs);
+    },
+    [syncTiles]
   );
 
   const drawNow = useCallback(() => {
@@ -416,14 +436,19 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
           current.vy *= decay;
 
           const stalled = next.lat === prevLat && next.lon === prevLon;
-          syncTiles();
           drawNow();
 
           if (stalled || Math.hypot(current.vx, current.vy) < INERTIA_MIN_SPEED) {
             animStateRef.current = null;
             animRafRef.current = null;
+            if (syncTimerRef.current) {
+              clearTimeout(syncTimerRef.current);
+              syncTimerRef.current = null;
+            }
+            syncTiles();
             return;
           }
+          scheduleSyncTiles();
         } else if (current.kind === 'zoom') {
           const raw = Math.min(1, (now - current.startTime) / current.durationMs);
           const eased = easeOutCubic(raw);
@@ -438,7 +463,6 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
             W,
             H
           );
-          syncTiles();
           drawNow();
 
           if (raw >= 1) {
@@ -447,8 +471,14 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
             if (!autoZoomRef.current) {
               saveZoomStorage(cameraRef.current.zoom);
             }
+            if (syncTimerRef.current) {
+              clearTimeout(syncTimerRef.current);
+              syncTimerRef.current = null;
+            }
+            syncTiles();
             return;
           }
+          scheduleSyncTiles();
         } else {
           const raw = Math.min(1, (now - current.startTime) / current.durationMs);
           const eased = easeOutCubic(raw);
@@ -463,7 +493,6 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
               current.startZoom + (current.targetZoom - current.startZoom) * eased
             ),
           };
-          syncTiles();
           drawNow();
 
           if (raw >= 1) {
@@ -472,8 +501,14 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
             if (!autoZoomRef.current) {
               saveZoomStorage(cameraRef.current.zoom);
             }
+            if (syncTimerRef.current) {
+              clearTimeout(syncTimerRef.current);
+              syncTimerRef.current = null;
+            }
+            syncTiles();
             return;
           }
+          scheduleSyncTiles();
         }
 
         animRafRef.current = requestAnimationFrame(step);
@@ -481,7 +516,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
 
       animRafRef.current = requestAnimationFrame(step);
     },
-    [drawNow, stopCameraAnim, syncTiles]
+    [drawNow, scheduleSyncTiles, stopCameraAnim, syncTiles]
   );
 
   const zoomBy = useCallback(
@@ -576,7 +611,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
             animStateRef.current.targetZoom = fitted;
           }
         }
-        syncTiles(true);
+        syncTiles(false);
         drawNow();
       }
     };
@@ -594,8 +629,19 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
       observer?.disconnect();
       window.removeEventListener('resize', syncViewportSize);
       stopCameraAnim();
-      if (drawRafRef.current !== null) cancelAnimationFrame(drawRafRef.current);
-      if (saveZoomTimerRef.current) clearTimeout(saveZoomTimerRef.current);
+      if (drawRafRef.current !== null) {
+        cancelAnimationFrame(drawRafRef.current);
+        drawRafRef.current = null;
+      }
+      if (saveZoomTimerRef.current) {
+        clearTimeout(saveZoomTimerRef.current);
+        saveZoomTimerRef.current = null;
+      }
+      if (syncTimerRef.current) {
+        clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      lastSyncSigRef.current = null;
       cache.destroy();
       tileCacheRef.current = null;
     };
@@ -603,10 +649,13 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
 
   // Sync tiles & draw immediately when radar timestamp, METAR batch, mode, or expand state changes
   useEffect(() => {
-    if (awcMode) return;
+    if (awcMode) {
+      lastSyncSigRef.current = null;
+      return;
+    }
     frameIndexRef.current = 0;
     updateStamp();
-    syncTiles(true);
+    syncTiles(false);
     scheduleDraw();
   }, [awcMode, radarIsValid, radarStamp, metarFetched, expanded, paused, scheduleDraw, syncTiles, updateStamp]);
 
@@ -615,7 +664,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
     const id = setInterval(() => {
       if (awcModeRef.current) return;
       const frames = radarFramesRef.current;
-      if (!pausedRef.current && frames.length > 0) {
+      if (!pausedRef.current && pointersRef.current.size === 0 && frames.length > 0) {
         frameIndexRef.current = (frameIndexRef.current + 1) % frames.length;
       }
       updateStamp();
@@ -659,14 +708,14 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
       );
       cameraRef.current = next;
       autoZoomRef.current = false;
-      syncTiles();
+      scheduleSyncTiles();
       scheduleDraw();
       scheduleSaveZoom(next.zoom);
     };
 
     rb.addEventListener('wheel', onWheel, { passive: false });
     return () => rb.removeEventListener('wheel', onWheel);
-  }, [markActivity, scheduleDraw, scheduleSaveZoom, stopCameraAnim, syncTiles]);
+  }, [markActivity, scheduleDraw, scheduleSaveZoom, scheduleSyncTiles, stopCameraAnim]);
 
   // Global activity tracking & 5-minute idle reset
   useEffect(() => {
@@ -704,7 +753,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
         };
         onCollapseRef.current();
         updateStamp();
-        syncTiles(true);
+        syncTiles(false);
         scheduleDraw();
       }
     }, 1000);
@@ -744,7 +793,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
 
     markActivity();
     stopCameraAnim();
-    setHoveredHit(null);
+    clearHoveredHit();
 
     const rect = rb.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -764,7 +813,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
 
     if (pointersRef.current.has(e.pointerId)) {
       markActivity();
-      setHoveredHit(null);
+      clearHoveredHit();
 
       const rect = rb.getBoundingClientRect();
       const x = e.clientX - rect.left;
@@ -789,7 +838,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
           samples.shift();
         }
 
-        syncTiles();
+        scheduleSyncTiles();
         scheduleDraw();
       } else if (pointersRef.current.size === 2) {
         const entries = Array.from(pointersRef.current.entries());
@@ -833,7 +882,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
 
         cameraRef.current = cam;
         wasDraggedRef.current = true;
-        syncTiles();
+        scheduleSyncTiles();
         scheduleDraw();
       }
       return;
@@ -851,7 +900,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
       nowMsRef.current
     );
     rb.style.cursor = hit ? 'pointer' : '';
-    setHoveredHit(hit);
+    updateHoveredHit(hit);
   };
 
   const finishPointer = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
@@ -874,6 +923,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
       if (!cancelled && wasSingle && wasDraggedRef.current) {
         const samples = velocitySamplesRef.current;
         const now = performance.now();
+        let startedInertia = false;
         if (samples.length >= 2 && now - samples[samples.length - 1].t < 60) {
           const first = samples[0];
           const last = samples[samples.length - 1];
@@ -882,9 +932,17 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
             const vx = (last.x - first.x) / dt;
             const vy = (last.y - first.y) / dt;
             if (Math.hypot(vx, vy) > 0.08) {
+              startedInertia = true;
               startCameraAnim({ kind: 'inertia', vx, vy, lastTime: now });
             }
           }
+        }
+        if (!startedInertia) {
+          if (syncTimerRef.current) {
+            clearTimeout(syncTimerRef.current);
+            syncTimerRef.current = null;
+          }
+          syncTiles();
         }
       } else if (!cancelled && !wasDraggedRef.current) {
         const cam = cameraRef.current;
@@ -899,7 +957,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
           nowMsRef.current
         );
         rb.style.cursor = hit ? 'pointer' : '';
-        setHoveredHit(hit);
+        updateHoveredHit(hit);
       }
 
       velocitySamplesRef.current = [];
@@ -911,7 +969,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
   const handlePointerLeave = () => {
     if (pointersRef.current.size > 0) return;
     if (boxRef.current) boxRef.current.style.cursor = '';
-    setHoveredHit(null);
+    clearHoveredHit();
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -949,7 +1007,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
     e.preventDefault();
     markActivity();
     stopCameraAnim();
-    setHoveredHit(null);
+    clearHoveredHit();
     const cam = cameraRef.current;
     const target = panCenterByDelta(cam.lat, cam.lon, cam.zoom, dx, dy);
     startCameraAnim({

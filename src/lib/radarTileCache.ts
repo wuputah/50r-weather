@@ -51,9 +51,9 @@ export interface RadarTileCacheOptions<TImg extends TileImageLike> {
   onTileUpdate?: () => void;
 }
 
-const DEFAULT_MAX_ENTRIES = 1200;
-const DEFAULT_MAX_CONCURRENT = 8;
-const DEFAULT_ERROR_RETRY_MS = 20_000;
+const DEFAULT_MAX_ENTRIES = 2400;
+const DEFAULT_MAX_CONCURRENT = 6;
+const DEFAULT_ERROR_RETRY_MS = 60_000;
 const TILE_TIMEOUT_MS = 12_000;
 
 export function tileKey(layer: string, z: number, x: number, y: number): string {
@@ -86,7 +86,21 @@ export function defaultBrowserTileLoader(
   };
 
   const timer = setTimeout(() => finish(null), TILE_TIMEOUT_MS);
-  img.onload = () => finish(img.naturalWidth > 0 ? img : null);
+  img.onload = () => {
+    if (settled) return;
+    if (img.naturalWidth <= 0) {
+      finish(null);
+      return;
+    }
+    if (typeof img.decode === 'function') {
+      img
+        .decode()
+        .catch(() => {})
+        .finally(() => finish(img.naturalWidth > 0 ? img : null));
+    } else {
+      finish(img);
+    }
+  };
   img.onerror = () => finish(null);
   img.src = url;
 
@@ -351,6 +365,13 @@ export class RadarTileCache<TImg extends TileImageLike = HTMLImageElement> {
 
   pendingCount(): number {
     return this.pendingQueue.length;
+  }
+
+  hasDueErrors(nowMs = Date.now()): boolean {
+    for (const entry of this.entries.values()) {
+      if (entry.status === 'error' && nowMs >= entry.retryAt) return true;
+    }
+    return false;
   }
 
   destroy(): void {

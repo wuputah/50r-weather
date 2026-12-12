@@ -254,4 +254,42 @@ describe('RadarTileCache', () => {
 
     vi.useRealTimers();
   });
+
+  it('requests strictly visible viewport tiles when marginTiles = 0 and deduplicates repeated syncs', () => {
+    const visible = getVisibleTileRange(29.8503, -97.6724, 8, 512, 512, 8, 0);
+    const withMargin = getVisibleTileRange(29.8503, -97.6724, 8, 512, 512, 8, 1);
+
+    const visibleCount = (visible.maxX - visible.minX + 1) * (visible.maxY - visible.minY + 1);
+    const marginCount =
+      (withMargin.maxX - withMargin.minX + 1) * (withMargin.maxY - withMargin.minY + 1);
+    expect(visibleCount).toBeLessThan(marginCount);
+
+    const loader = vi.fn((_url: string, onDone: (img: TileImageLike | null) => void) => {
+      onDone(fakeImg());
+      return () => {};
+    });
+    const cache = new RadarTileCache<TileImageLike>({ loader });
+
+    const requests: TileRequest[] = [];
+    for (let y = visible.minY; y <= visible.maxY; y++) {
+      for (let x = visible.minX; x <= visible.maxX; x++) {
+        requests.push({
+          key: tileKey('radar-t0', visible.tileZ, x, y),
+          layer: 'radar-t0',
+          z: visible.tileZ,
+          x,
+          y,
+          url: `tile://${x}/${y}`,
+          priority: 1,
+        });
+      }
+    }
+
+    cache.syncDesired(requests);
+    expect(loader).toHaveBeenCalledTimes(visibleCount);
+
+    // Repeating syncDesired for already-loaded visible tiles triggers zero extra requests
+    cache.syncDesired(requests);
+    expect(loader).toHaveBeenCalledTimes(visibleCount);
+  });
 });
