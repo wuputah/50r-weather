@@ -139,20 +139,20 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
         <div className="windlayout">
           <div className="windleft">
             <svg className="windgraphic" viewBox="-6 -6 132 132" aria-label="Wind from reported true direction">
-              <circle cx="60" cy="60" r="47" fill="#081523" stroke="rgba(138, 178, 210, 0.35)" />
+              <circle cx="60" cy="60" r="47" fill="#06112b" stroke="rgba(122, 162, 232, 0.35)" />
               {Array.from({ length: 36 }, (_, i) => {
                 const major = i % 3 === 0;
                 return (
                   <path
                     key={i}
                     d={`M60 13V${major ? 19 : 16}`}
-                    stroke={major ? '#9ab6ce' : '#486680'}
+                    stroke={major ? '#96b6e8' : '#436094'}
                     strokeWidth={major ? 1.25 : 1}
                     transform={`rotate(${i * 10} 60 60)`}
                   />
                 );
               })}
-              <g fill="#d8e6f3" fontSize="9.5" fontWeight="600" textAnchor="middle">
+              <g fill="#e4eeff" fontSize="9.5" fontWeight="600" textAnchor="middle">
                 <text x="60" y="9">
                   N
                 </text>
@@ -167,7 +167,7 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
                 </text>
               </g>
               <g transform="rotate(2 60 60)">
-                <rect x="52" y="29" width="16" height="62" rx="2" fill="#2c4154" stroke="#6d8ba3" />
+                <rect x="52" y="29" width="16" height="62" rx="2" fill="#213863" stroke="#6f8ec2" />
                 {favoredRwy === 18 && <rect x="52.5" y="29.5" width="15" height="2.2" rx="1" fill="#00c853" />}
                 {favoredRwy === 36 && <rect x="52.5" y="88.3" width="15" height="2.2" rx="1" fill="#00c853" />}
                 <path d="M60 45V75" stroke="rgba(220, 234, 246, 0.55)" strokeWidth="1.2" strokeDasharray="4 4" />

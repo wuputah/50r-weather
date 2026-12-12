@@ -17,8 +17,8 @@ function CloudShape({
   ty?: number;
   scale?: number;
 }) {
-  const fill = back ? '#13273b' : storm ? '#22384e' : '#1b344d';
-  const stroke = back ? '#6c8dab' : storm ? '#adc9e3' : '#94b5d1';
+  const fill = back ? '#0f234a' : storm ? '#1b386b' : '#16305e';
+  const stroke = back ? '#6887be' : storm ? '#adc8f5' : '#92b3e8';
   const transform = tx || ty || scale !== 1 ? `translate(${tx} ${ty}) scale(${scale})` : undefined;
 
   return (
