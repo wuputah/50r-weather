@@ -9,6 +9,7 @@ import {
   parseClouds,
   trend,
   windColor,
+  windReadoutColor,
 } from '~/lib/aviation';
 import { getSolarTimes } from '~/lib/solar';
 import { fmt, num } from '~/lib/time';
@@ -76,7 +77,9 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
   const windReadout = formatWindReadout(metar);
   const windMax = num(metar?.wspd) ? Math.max(metar.wspd, metar.wgst || 0) : null;
   const wc = windColor(windMax);
+  const readoutColor = windReadoutColor(windMax);
   const { cards, calmOrVariable } = computeRunwayCards(metar);
+  const favoredRwy = cards.find((c) => c.favored || c.preferred)?.rwy ?? null;
   const solarEvents = getSolarTimes(nowMs);
 
   return (
@@ -125,41 +128,61 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
       </div>
 
       <div className="tile windtile">
-        <h2>Wind</h2>
+        <div className="windhead">
+          <h2>Wind</h2>
+          <div className="windmeta">
+            {num(metar?.wgst) && <span className="wind-gust-tag">GUST {metar!.wgst} KT</span>}
+            <span className="wind-tag">TRUE</span>
+          </div>
+        </div>
         <div className="windlayout">
           <div className="windleft">
             <svg className="windgraphic" viewBox="-6 -6 132 132" aria-label="Wind from reported true direction">
-              <circle cx="60" cy="60" r="47" fill="#081523" stroke="rgba(138, 178, 210, 0.45)" />
-              {Array.from({ length: 36 }, (_, i) => (
-                <path
-                  key={i}
-                  d={`M60 13V${i % 3 === 0 ? 19 : 16}`}
-                  stroke="#8299ad"
-                  transform={`rotate(${i * 10} 60 60)`}
-                />
-              ))}
-              <g fill="white" fontSize="10" textAnchor="middle">
-                <text x="60" y="10">
+              <circle cx="60" cy="60" r="47" fill="#081523" stroke="rgba(138, 178, 210, 0.35)" />
+              {Array.from({ length: 36 }, (_, i) => {
+                const major = i % 3 === 0;
+                return (
+                  <path
+                    key={i}
+                    d={`M60 13V${major ? 19 : 16}`}
+                    stroke={major ? '#9ab6ce' : '#486680'}
+                    strokeWidth={major ? 1.25 : 1}
+                    transform={`rotate(${i * 10} 60 60)`}
+                  />
+                );
+              })}
+              <g fill="#d8e6f3" fontSize="9.5" fontWeight="600" textAnchor="middle">
+                <text x="60" y="9">
                   N
                 </text>
-                <text x="114" y="64">
+                <text x="116" y="63.5">
                   E
                 </text>
-                <text x="60" y="118">
+                <text x="60" y="118.5">
                   S
                 </text>
-                <text x="6" y="64">
+                <text x="4" y="63.5">
                   W
                 </text>
               </g>
               <g transform="rotate(2 60 60)">
-                <rect x="50" y="23" width="20" height="74" rx="2" fill="#64798a" stroke="#b6cadd" />
-                <path d="M60 40V80" stroke="white" strokeDasharray="5 5" />
-                <g fill="white" fontSize="12" fontWeight="bold" textAnchor="middle">
-                  <text x="60" y="35">
+                <rect x="52" y="29" width="16" height="62" rx="2" fill="#2c4154" stroke="#6d8ba3" />
+                {favoredRwy === 18 && <rect x="52.5" y="29.5" width="15" height="2.2" rx="1" fill="#00c853" />}
+                {favoredRwy === 36 && <rect x="52.5" y="88.3" width="15" height="2.2" rx="1" fill="#00c853" />}
+                <path d="M60 45V75" stroke="rgba(220, 234, 246, 0.55)" strokeWidth="1.2" strokeDasharray="4 4" />
+                <g fontSize="10.5" fontWeight="bold" textAnchor="middle">
+                  <text
+                    x="60"
+                    y="40.5"
+                    fill={favoredRwy === 18 ? '#ffffff' : favoredRwy === 36 ? '#7f99b0' : '#d8e6f3'}
+                  >
                     18
                   </text>
-                  <text x="60" y="93">
+                  <text
+                    x="60"
+                    y="87"
+                    fill={favoredRwy === 36 ? '#ffffff' : favoredRwy === 18 ? '#7f99b0' : '#d8e6f3'}
+                  >
                     36
                   </text>
                 </g>
@@ -168,55 +191,50 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
                 <g
                   transform={`rotate(${metar!.wdir} 60 60)`}
                   stroke={wc}
-                  strokeWidth="4"
+                  strokeWidth="3.2"
                   strokeLinecap="round"
                   fill="none"
                 >
-                  <path d="M60 14V43" />
-                  <path d="M51 40L60 55L69 40Z" fill={wc} stroke="none" />
+                  <path d="M60 11.5V20.5" />
+                  <path d="M55.2 19L60 26.5L64.8 19Z" fill={wc} stroke="none" />
                 </g>
               ) : metar?.wspd === 0 ? (
-                <circle cx="60" cy="60" r="7" stroke="#5ee3ff" fill="none" />
+                <circle cx="60" cy="60" r="6" stroke="#5ee3ff" strokeWidth="1.8" fill="none" />
               ) : null}
             </svg>
-            <div className="windvalue" style={{ color: wc }}>
+            <div className="windvalue" style={{ color: readoutColor }}>
               {windReadout}
             </div>
           </div>
 
           <div className="windcards">
-            {cards.map((card) => (
-              <div className="windcard" key={card.rwy}>
-                <b>
-                  {card.label}
-                  {card.preferred && (
+            {cards.map((card) => {
+              const isFavored = Boolean(card.favored || card.preferred);
+              const isUnfavored = Boolean(card.tailwind || (!card.statusOnly && !isFavored));
+              const cardClass = `windcard${isFavored ? ' favored-card' : isUnfavored ? ' unfavored-card' : ''}`;
+              return (
+                <div className={cardClass} key={card.rwy}>
+                  <div className="rwy-head">
+                    <b>{card.label}</b>
+                    {card.preferred && <span className="rwy-badge preferred">PREFERRED</span>}
+                    {card.favored && <span className="rwy-badge favored">FAVORED</span>}
+                  </div>
+                  {card.statusOnly ? (
+                    <strong>{card.statusOnly}</strong>
+                  ) : (
                     <>
-                      {' '}
-                      · <span className="favored">PREFERRED</span>
+                      <strong className={card.tailwind ? 'tailwind' : 'headwind'}>
+                        {card.headwindKt} kt {card.tailwind ? 'tailwind' : 'headwind'}
+                      </strong>
+                      <span style={{ color: card.crosswindColor }}>
+                        {card.crosswindKt} kt crosswind{card.crosswindSide}
+                      </span>
+                      {card.gustText && <small>{card.gustText}</small>}
                     </>
                   )}
-                  {card.favored && (
-                    <>
-                      {' '}
-                      · <span className="favored">FAVORED</span>
-                    </>
-                  )}
-                </b>
-                {card.statusOnly ? (
-                  <strong>{card.statusOnly}</strong>
-                ) : (
-                  <>
-                    <strong className={card.tailwind ? 'tailwind' : 'headwind'}>
-                      {card.headwindKt} kt {card.tailwind ? 'tailwind' : 'headwind'}
-                    </strong>
-                    <span style={{ color: card.crosswindColor }}>
-                      {card.crosswindKt} kt crosswind{card.crosswindSide}
-                    </span>
-                    {card.gustText && <small>{card.gustText}</small>}
-                  </>
-                )}
-              </div>
-            ))}
+                </div>
+              );
+            })}
             {calmOrVariable && (
               <small className="windnote">
                 18 is preferred in calm winds.

@@ -3,7 +3,6 @@ import {
   ALOFT_PRESSURE_LEVELS,
   FIELD_ELEV_FT,
   PRIMARY_METAR_PRIORITY,
-  RADAR_AIRPORTS,
   RUNWAY_ENDS,
 } from '~/config/station';
 import { fmt, fresh, localTime, num, tzAbbr } from '~/lib/time';
@@ -156,8 +155,39 @@ export function freezingAltitude(m: MetarObservation | null | undefined): number
   return Math.round((FIELD_ELEV_FT + (m.temp / 2) * 1000) / 100) * 100;
 }
 
+function windSeverityColor(
+  n: number | null | undefined,
+  palette: { missing: string; low: string; mid: string; high: string },
+): string {
+  if (!num(n)) return palette.missing;
+  return n <= 10 ? palette.low : n < 20 ? palette.mid : palette.high;
+}
+
 export function windColor(n: number | null | undefined): string {
-  return !num(n) ? '#aab5bf' : n <= 10 ? '#00c853' : n < 20 ? '#ffd740' : '#ff4545';
+  return windSeverityColor(n, {
+    missing: '#aab5bf',
+    low: '#00c853',
+    mid: '#ffd740',
+    high: '#ff4545',
+  });
+}
+
+export function crosswindColor(n: number | null | undefined): string {
+  return windSeverityColor(n, {
+    missing: '#8da8bf',
+    low: '#a9c2d8',
+    mid: '#ffd740',
+    high: '#ff4545',
+  });
+}
+
+export function windReadoutColor(n: number | null | undefined): string {
+  return windSeverityColor(n, {
+    missing: '#aab5bf',
+    low: '#eef4f9',
+    mid: '#ffd740',
+    high: '#ff5555',
+  });
 }
 
 function latestFreshStationReport(
@@ -182,39 +212,6 @@ export function selectPrimaryMetar(
     if (r) return { metar: r, reports };
   }
   return { metar: null, reports };
-}
-
-export interface NearbyStationStatus {
-  id: string;
-  cat: FlightCategory;
-}
-
-const NEARBY_STATUS_IDS = ['KHYI', 'KAUS', 'KBAZ', 'KSAT', 'KGTU', 'T20'] as const;
-
-export function selectNearbyStatuses(
-  data: WeatherCache,
-  primaryIcaoId?: string | null,
-  nowMs = Date.now(),
-  limit = 5
-): NearbyStationStatus[] {
-  const now = nowMs / 1000;
-  const reports = fresh(data, 'metar', 10800, nowMs) || [];
-  const items: NearbyStationStatus[] = [];
-
-  for (const id of NEARBY_STATUS_IDS) {
-    const airport = RADAR_AIRPORTS.find((a) => a.id === id);
-    const metarId = airport?.metarId || id;
-    if (primaryIcaoId && metarId === primaryIcaoId) continue;
-
-    const r = latestFreshStationReport(reports, metarId, now);
-    const cat = flightCat(r);
-    if (cat === 'Unknown') continue;
-
-    items.push({ id, cat });
-    if (items.length >= limit) break;
-  }
-
-  return items;
 }
 
 export function formatWindReadout(m: MetarObservation | null | undefined): string {
@@ -282,7 +279,7 @@ export function computeRunwayCards(m: MetarObservation | null | undefined): {
       tailwind,
       crosswindKt: X,
       crosswindSide: X ? ` · ${side}` : '',
-      crosswindColor: windColor(maxCross),
+      crosswindColor: crosswindColor(maxCross),
       gustText: hasGust
         ? `Gust: ${Math.round((m.wgst as number) * Math.abs(hc))} ${tailwind ? 'tail' : 'head'} / ${Math.round((m.wgst as number) * Math.abs(xc))} cross kt`
         : undefined,

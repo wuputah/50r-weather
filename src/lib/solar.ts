@@ -7,6 +7,18 @@ export interface SolarEvent {
   timestampMs: number;
 }
 
+export type SolarPhaseTone = 'day' | 'warning' | 'twilight' | 'night';
+
+export interface SolarCountdown {
+  phaseLabel: string;
+  countdownText: string;
+  tone: SolarPhaseTone;
+  nextEventLabel: string;
+  remainingMs: number;
+}
+
+const SUNSET_WARNING_WINDOW_MS = 45 * 60_000;
+
 const chicagoDateFmt = new Intl.DateTimeFormat('en-CA', {
   timeZone: LOCAL_TIMEZONE,
   year: 'numeric',
@@ -14,10 +26,10 @@ const chicagoDateFmt = new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
 });
 
-export function getSolarTimes(nowMs = Date.now()): SolarEvent[] {
+export function getSolarTimes(nowMs = Date.now(), dayOffset = 0): SolarEvent[] {
   const parts = chicagoDateFmt.formatToParts(new Date(nowMs));
   const get = (k: string) => Number(parts.find((p) => p.type === k)?.value || 0);
-  const day = Date.UTC(get('year'), get('month') - 1, get('day'));
+  const day = Date.UTC(get('year'), get('month') - 1, get('day') + dayOffset);
 
   const d = new Date(day);
   const n = (day - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400000 + 1;
@@ -64,4 +76,51 @@ export function getSolarTimes(nowMs = Date.now()): SolarEvent[] {
     timestampMs: ts,
     timeFormatted: localTime(ts),
   }));
+}
+
+function formatCountdown(diffMs: number): string {
+  const totalMin = Math.max(1, Math.ceil(diffMs / 60_000));
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if (hours <= 0) return `${mins}m`;
+  return mins === 0 ? `${hours}h` : `${hours}h ${mins}m`;
+}
+
+function buildSolarCountdown(
+  phaseLabel: string,
+  eventLabel: string,
+  targetMs: number,
+  nowMs: number,
+  tone: SolarPhaseTone
+): SolarCountdown {
+  const remainingMs = Math.max(0, targetMs - nowMs);
+  return {
+    phaseLabel,
+    nextEventLabel: eventLabel,
+    remainingMs,
+    tone,
+    countdownText: `${eventLabel} in ${formatCountdown(remainingMs)}`,
+  };
+}
+
+export function getSolarCountdown(nowMs = Date.now()): SolarCountdown {
+  const [dawn, sunrise, sunset, dusk] = getSolarTimes(nowMs, 0);
+
+  if (nowMs < dawn.timestampMs) {
+    return buildSolarCountdown('NIGHT', dawn.label, dawn.timestampMs, nowMs, 'night');
+  }
+  if (nowMs < sunrise.timestampMs) {
+    return buildSolarCountdown('TWILIGHT', sunrise.label, sunrise.timestampMs, nowMs, 'twilight');
+  }
+  if (nowMs < sunset.timestampMs) {
+    const tone: SolarPhaseTone =
+      sunset.timestampMs - nowMs <= SUNSET_WARNING_WINDOW_MS ? 'warning' : 'day';
+    return buildSolarCountdown('DAYLIGHT', sunset.label, sunset.timestampMs, nowMs, tone);
+  }
+  if (nowMs < dusk.timestampMs) {
+    return buildSolarCountdown('TWILIGHT', dusk.label, dusk.timestampMs, nowMs, 'warning');
+  }
+
+  const [tomorrowDawn] = getSolarTimes(nowMs, 1);
+  return buildSolarCountdown('NIGHT', tomorrowDawn.label, tomorrowDawn.timestampMs, nowMs, 'night');
 }

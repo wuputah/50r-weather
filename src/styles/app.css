@@ -372,7 +372,7 @@ header:hover #controls,
   background: #21425d;
 }
 
-/* Status banner & regional pills */
+/* Status banner & cockpit pills */
 .statusstrip {
   flex: none;
   display: flex;
@@ -391,7 +391,7 @@ header:hover #controls,
   flex-wrap: wrap;
 }
 
-.status-nearby {
+.status-secondary {
   display: flex;
   align-items: center;
   gap: .35em;
@@ -399,42 +399,62 @@ header:hover #controls,
   margin-left: auto;
 }
 
-.nearby-pill {
+.status-pill {
   display: inline-flex;
   align-items: center;
-  gap: .3em;
-  padding: .12em .46em;
+  gap: .32em;
+  padding: .14em .5em;
   border-radius: 5px;
   background: #0d1e2f;
-  border: 1px solid rgba(138, 178, 210, 0.16);
-  font-size: .82em;
+  border: 1px solid rgba(138, 178, 210, 0.18);
+  font-size: .9em;
   font-variant-numeric: tabular-nums;
-  color: #9bb6cd;
+  color: #a9c2d8;
 }
 
-.nearby-pill b {
+.status-pill b {
   color: #eef4f9;
   font-weight: 700;
 }
 
-.nearby-dot {
-  width: .5em;
-  height: .5em;
+.status-dot {
+  width: .52em;
+  height: .52em;
   border-radius: 50%;
   flex: none;
 }
 
-.nearby-pill.vfr .nearby-dot { background: #00c853; }
-.nearby-pill.mvfr .nearby-dot { background: #2979ff; }
-.nearby-pill.ifr .nearby-dot { background: #ff4545; }
-.nearby-pill.lifr .nearby-dot { background: #e040fb; }
+.status-pill.vfr .status-dot,
+.status-pill.solar-day .status-dot {
+  background: #00c853;
+}
+
+.status-pill.mvfr .status-dot {
+  background: #2979ff;
+}
+
+.status-pill.ifr .status-dot {
+  background: #ff4545;
+}
+
+.status-pill.lifr .status-dot {
+  background: #e040fb;
+}
+
+.status-pill.unknown .status-dot {
+  background: #8da8bf;
+}
+
+.status-pill.solar-warning .status-dot,
+.status-pill.solar-twilight .status-dot {
+  background: #ffd740;
+}
+
+.status-pill.solar-night .status-dot {
+  background: #6495c9;
+}
 
 /* Flight category badges */
-.stationlabel {
-  color: #eef4f9;
-  font-weight: 700;
-  font-size: 1.05em;
-}
 
 .flightbadge {
   display: inline-block;
@@ -483,6 +503,46 @@ header:hover #controls,
   flex-direction: column;
 }
 
+.windhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5em;
+  margin: 0 0 .35em;
+}
+
+.windhead h2 {
+  margin: 0;
+}
+
+.windmeta {
+  display: flex;
+  align-items: center;
+  gap: .35em;
+}
+
+.wind-tag,
+.wind-gust-tag {
+  font-size: .64em;
+  font-weight: 700;
+  letter-spacing: .08em;
+  padding: .15em .45em;
+  border-radius: 999px;
+  line-height: 1.1;
+}
+
+.wind-tag {
+  color: #93b0c9;
+  background: rgba(138, 178, 210, 0.12);
+  border: 1px solid rgba(138, 178, 210, 0.24);
+}
+
+.wind-gust-tag {
+  color: #ffd740;
+  background: rgba(255, 215, 64, 0.12);
+  border: 1px solid rgba(255, 215, 64, 0.35);
+}
+
 .windlayout {
   flex: 1;
   min-height: 0;
@@ -518,7 +578,9 @@ header:hover #controls,
 .windvalue {
   font-size: 1.38em;
   font-weight: 800;
-  color: #5ee3ff;
+  color: #eef4f9;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
   line-height: 1.1;
 }
 
@@ -530,25 +592,65 @@ header:hover #controls,
 
 .windcard {
   background: #081523;
-  border: 1px solid rgba(138, 178, 210, 0.12);
+  border: 1px solid rgba(138, 178, 210, 0.14);
   border-radius: 7px;
-  padding: .28em .45em;
+  padding: .3em .48em;
   display: grid;
   gap: .08em;
-  line-height: 1.1;
+  line-height: 1.12;
+}
+
+.windcard.favored-card {
+  background: rgba(0, 200, 83, 0.06);
+  border-color: rgba(0, 200, 83, 0.42);
+}
+
+.windcard.unfavored-card {
+  opacity: 0.72;
+}
+
+.rwy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4em;
 }
 
 .windcard b {
-  font-size: 1.05em;
+  font-size: 1.02em;
+  letter-spacing: .02em;
+  color: #d8e6f3;
+}
+
+.windcard.favored-card b {
+  color: #ffffff;
+}
+
+.rwy-head .rwy-badge {
+  font-size: .68em;
+  font-weight: 700;
+  letter-spacing: .07em;
+  padding: .16em .48em;
+  border-radius: 999px;
+  line-height: 1.1;
+}
+
+.rwy-badge.favored,
+.rwy-badge.preferred {
+  color: #46e383;
+  background: rgba(0, 200, 83, 0.14);
+  border: 1px solid rgba(0, 200, 83, 0.38);
 }
 
 .windcard strong {
   font-size: 1.38em;
+  font-variant-numeric: tabular-nums;
 }
 
-.windcard span {
-  font-size: 1.03em;
+.windcard > span {
+  font-size: 1.0em;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .windcard small {
@@ -556,17 +658,11 @@ header:hover #controls,
 }
 
 .headwind {
-  color: #00c853;
+  color: #eef4f9;
 }
 
 .tailwind {
   color: #ffd740;
-}
-
-.favored {
-  color: #00c853;
-  font-size: .8em;
-  letter-spacing: .04em;
 }
 
 .windtile > small {

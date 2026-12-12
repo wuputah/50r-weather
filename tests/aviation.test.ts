@@ -6,6 +6,7 @@ import {
   computeAloftRows,
   computeRunwayCards,
   condensationAltitude,
+  crosswindColor,
   densityAltitude,
   flightCat,
   forecastRowsFromColumns,
@@ -15,12 +16,12 @@ import {
   nextWholeHourMs,
   parseClouds,
   parseReportLines,
-  selectNearbyStatuses,
   selectPrimaryMetar,
   trend,
+  windReadoutColor,
 } from '~/lib/aviation';
 import { getMockWeather } from '~/lib/mock';
-import { getSolarTimes } from '~/lib/solar';
+import { getSolarCountdown, getSolarTimes } from '~/lib/solar';
 import { formatHeaderClockParts } from '~/lib/time';
 import { decodeWeather, decodeWxToken } from '~/lib/wxDecode';
 import type { MetarObservation, WeatherCache } from '~/types/weather';
@@ -133,22 +134,6 @@ describe('wind components & primary METAR selection', () => {
     const { metar } = selectPrimaryMetar(cache, nowMs);
     expect(metar?.icaoId).toBe('KAUS');
 
-    const nearbyCache: WeatherCache = {
-      metar: {
-        fetched: nowSec,
-        data: [
-          { icaoId: 'KHYI', obsTime: nowSec - 120, fltCat: 'VFR' },
-          { icaoId: 'KAUS', obsTime: nowSec - 120, fltCat: 'MVFR' },
-          { icaoId: 'KT20', obsTime: nowSec - 120, fltCat: 'IFR' },
-          { icaoId: 'KSAT', obsTime: nowSec - 6000, fltCat: 'VFR' }, // stale (>90m)
-        ],
-      },
-    };
-    expect(selectNearbyStatuses(nearbyCache, 'KHYI', nowMs)).toEqual([
-      { id: 'KAUS', cat: 'MVFR' },
-      { id: 'T20', cat: 'IFR' },
-    ]);
-
     const clock = formatHeaderClockParts(Date.UTC(2026, 11, 12, 3, 48, 0));
     expect(clock.zulu).toBe('0348Z');
     expect(clock.local).toContain('CST');
@@ -166,6 +151,42 @@ describe('wind components & primary METAR selection', () => {
     const head18 = computeRunwayCards({ icaoId: 'KHYI', obsTime: 0, wspd: 10, wdir: 182 });
     expect(head18.cards[0]).toMatchObject({ rwy: 18, favored: true, headwindKt: 10, tailwind: false, crosswindKt: 0 });
     expect(head18.cards[1]).toMatchObject({ rwy: 36, favored: false, headwindKt: 10, tailwind: true, crosswindKt: 0 });
+
+    const mildCross = computeRunwayCards({ icaoId: 'KHYI', obsTime: 0, wspd: 8, wdir: 150 });
+    expect(mildCross.cards[0]).toMatchObject({
+      rwy: 18,
+      favored: true,
+      headwindKt: 7,
+      tailwind: false,
+      crosswindKt: 4,
+      crosswindSide: ' · from left',
+      crosswindColor: '#a9c2d8',
+    });
+    expect(mildCross.cards[1]).toMatchObject({
+      rwy: 36,
+      favored: false,
+      headwindKt: 7,
+      tailwind: true,
+      crosswindKt: 4,
+      crosswindSide: ' · from right',
+      crosswindColor: '#a9c2d8',
+    });
+
+    const strongGustCross = computeRunwayCards({ icaoId: 'KHYI', obsTime: 0, wspd: 14, wdir: 92, wgst: 24 });
+    expect(strongGustCross.cards[0]).toMatchObject({
+      rwy: 18,
+      crosswindColor: '#ff4545',
+    });
+
+    expect(crosswindColor(null)).toBe('#8da8bf');
+    expect(crosswindColor(10)).toBe('#a9c2d8');
+    expect(crosswindColor(15)).toBe('#ffd740');
+    expect(crosswindColor(20)).toBe('#ff4545');
+
+    expect(windReadoutColor(null)).toBe('#aab5bf');
+    expect(windReadoutColor(8)).toBe('#eef4f9');
+    expect(windReadoutColor(15)).toBe('#ffd740');
+    expect(windReadoutColor(22)).toBe('#ff5555');
   });
 });
 
@@ -293,6 +314,59 @@ describe('NWS forecast, GFS winds aloft, weather decode, solar', () => {
     expect(events[0].timestampMs).toBeLessThan(events[1].timestampMs);
     expect(events[1].timestampMs).toBeLessThan(events[2].timestampMs);
     expect(events[2].timestampMs).toBeLessThan(events[3].timestampMs);
+  });
+
+  it('computes solar phase and countdown across day, twilight, and night', () => {
+    const sampleDayMs = Date.UTC(2026, 11, 11, 18, 0, 0); // noon CST
+    const [dawn, sunrise, sunset, dusk] = getSolarTimes(sampleDayMs, 0);
+    const [nextDawn] = getSolarTimes(sampleDayMs, 1);
+
+    const preDawn = getSolarCountdown(dawn.timestampMs - 90 * 60_000);
+    expect(preDawn).toMatchObject({
+      phaseLabel: 'NIGHT',
+      nextEventLabel: 'Civil dawn',
+      tone: 'night',
+      countdownText: 'Civil dawn in 1h 30m',
+    });
+
+    const morningTwilight = getSolarCountdown(sunrise.timestampMs - 15 * 60_000);
+    expect(morningTwilight).toMatchObject({
+      phaseLabel: 'TWILIGHT',
+      nextEventLabel: 'Sunrise',
+      tone: 'twilight',
+      countdownText: 'Sunrise in 15m',
+    });
+
+    const midDay = getSolarCountdown(sunset.timestampMs - 120 * 60_000);
+    expect(midDay).toMatchObject({
+      phaseLabel: 'DAYLIGHT',
+      nextEventLabel: 'Sunset',
+      tone: 'day',
+      countdownText: 'Sunset in 2h',
+    });
+
+    const lateDay = getSolarCountdown(sunset.timestampMs - 30 * 60_000);
+    expect(lateDay).toMatchObject({
+      phaseLabel: 'DAYLIGHT',
+      nextEventLabel: 'Sunset',
+      tone: 'warning',
+      countdownText: 'Sunset in 30m',
+    });
+
+    const eveningTwilight = getSolarCountdown(dusk.timestampMs - 10 * 60_000);
+    expect(eveningTwilight).toMatchObject({
+      phaseLabel: 'TWILIGHT',
+      nextEventLabel: 'Civil dusk',
+      tone: 'warning',
+      countdownText: 'Civil dusk in 10m',
+    });
+
+    const postDusk = getSolarCountdown(dusk.timestampMs + 60 * 60_000);
+    expect(postDusk.phaseLabel).toBe('NIGHT');
+    expect(postDusk.nextEventLabel).toBe('Civil dawn');
+    expect(postDusk.tone).toBe('night');
+    expect(postDusk.remainingMs).toBe(nextDawn.timestampMs - (dusk.timestampMs + 60 * 60_000));
+    expect(postDusk.countdownText).toMatch(/^Civil dawn in \d+h/);
   });
 });
 
