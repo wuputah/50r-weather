@@ -16,12 +16,13 @@ import {
   nextWholeHourMs,
   parseClouds,
   parseReportLines,
+  resolveWeatherTile,
   selectPrimaryMetar,
   trend,
   windReadoutColor,
 } from '~/lib/aviation';
 import { getMockWeather } from '~/lib/mock';
-import { getSolarCountdown, getSolarTimes } from '~/lib/solar';
+import { getSolarCountdown, getSolarTimes, isSolarNight } from '~/lib/solar';
 import { formatHeaderClockParts } from '~/lib/time';
 import {
   classifyWeatherVisual,
@@ -381,6 +382,76 @@ describe('NWS forecast, GFS winds aloft, weather decode, solar', () => {
     expect(postDusk.tone).toBe('night');
     expect(postDusk.remainingMs).toBe(nextDawn.timestampMs - (dusk.timestampMs + 60 * 60_000));
     expect(postDusk.countdownText).toMatch(/^Civil dawn in \d+h/);
+  });
+
+  it('resolves sky-cover & day/night weather tile icons when no weather is reported', () => {
+    const sampleDayMs = Date.UTC(2026, 11, 11, 18, 0, 0); // noon CST
+    const [, sunrise, sunset] = getSolarTimes(sampleDayMs, 0);
+    const dayMs = sunrise.timestampMs + 2 * 3600_000;
+    const nightMs = sunset.timestampMs + 2 * 3600_000;
+
+    expect(isSolarNight(dayMs)).toBe(false);
+    expect(isSolarNight(nightMs)).toBe(true);
+    expect(resolveWeatherTile(null, parseClouds(null), dayMs)).toBeNull();
+
+    const makeSkyObs = (clouds: MetarObservation['clouds'], wxString = ''): MetarObservation => ({
+      icaoId: 'KHYI',
+      obsTime: 0,
+      clouds,
+      wxString,
+    });
+
+    const clrObs = makeSkyObs([{ cover: 'CLR' }]);
+    expect(resolveWeatherTile(clrObs, parseClouds(clrObs), dayMs)).toEqual({
+      codeTag: 'NO WX',
+      label: 'Sunny',
+      icon: 'clear-day',
+      serious: false,
+    });
+    expect(resolveWeatherTile(clrObs, parseClouds(clrObs), nightMs)).toEqual({
+      codeTag: 'NO WX',
+      label: 'Clear',
+      icon: 'clear-night',
+      serious: false,
+    });
+
+    const fewObs = makeSkyObs([{ cover: 'FEW', base: 4500 }], 'NSW');
+    expect(resolveWeatherTile(fewObs, parseClouds(fewObs), dayMs)).toEqual({
+      codeTag: 'NSW',
+      label: 'Mostly sunny',
+      icon: 'mostly-sunny-day',
+      serious: false,
+    });
+    expect(resolveWeatherTile(fewObs, parseClouds(fewObs), nightMs)).toEqual({
+      codeTag: 'NSW',
+      label: 'Mostly clear',
+      icon: 'mostly-clear-night',
+      serious: false,
+    });
+
+    const sctObs = makeSkyObs([{ cover: 'FEW', base: 2000 }, { cover: 'SCT', base: 5000 }]);
+    expect(resolveWeatherTile(sctObs, parseClouds(sctObs), dayMs)?.icon).toBe('partly-day');
+    expect(resolveWeatherTile(sctObs, parseClouds(sctObs), nightMs)?.icon).toBe('partly-night');
+
+    const bknObs = makeSkyObs([{ cover: 'BKN', base: 9000 }]);
+    expect(resolveWeatherTile(bknObs, parseClouds(bknObs), dayMs)?.icon).toBe('mostly-cloudy-day');
+    expect(resolveWeatherTile(bknObs, parseClouds(bknObs), nightMs)?.icon).toBe('mostly-cloudy-night');
+
+    const ovcObs = makeSkyObs([{ cover: 'SCT', base: 2000 }, { cover: 'OVC', base: 4000 }]);
+    expect(resolveWeatherTile(ovcObs, parseClouds(ovcObs), nightMs)).toEqual({
+      codeTag: 'NO WX',
+      label: 'Overcast',
+      icon: 'overcast',
+      serious: false,
+    });
+
+    const activeObs = makeSkyObs([{ cover: 'BKN', base: 900 }], '+TSRA BR');
+    expect(resolveWeatherTile(activeObs, parseClouds(activeObs), nightMs)).toEqual({
+      codeTag: '+TSRA BR',
+      label: 'Thunderstorm with heavy rain, mist',
+      icon: 'thunderstorm',
+      serious: true,
+    });
   });
 });
 

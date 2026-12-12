@@ -2,22 +2,144 @@ import type { WeatherIconKind } from '~/lib/wxDecode';
 
 const CLOUD_PATH =
   'M14 29H35C39 29 41 25.5 41 22C41 18.5 38 16 34.5 16.5C33 11 28 8 22.5 9.5C18 10.5 15.5 14 15 17C10.5 17 7.5 20 7.5 23.5C7.5 26.8 10.5 29 14 29Z';
+const SUN_RAY_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315] as const;
 
-function CloudShape({ storm = false }: { storm?: boolean }) {
+function CloudShape({
+  storm = false,
+  back = false,
+  tx = 0,
+  ty = 0,
+  scale = 1,
+}: {
+  storm?: boolean;
+  back?: boolean;
+  tx?: number;
+  ty?: number;
+  scale?: number;
+}) {
+  const fill = back ? '#13273b' : storm ? '#22384e' : '#1b344d';
+  const stroke = back ? '#6c8dab' : storm ? '#adc9e3' : '#94b5d1';
+  const transform = tx || ty || scale !== 1 ? `translate(${tx} ${ty}) scale(${scale})` : undefined;
+
   return (
     <path
       d={CLOUD_PATH}
-      fill={storm ? '#22384e' : '#1b344d'}
-      stroke={storm ? '#adc9e3' : '#94b5d1'}
+      transform={transform}
+      fill={fill}
+      stroke={stroke}
       strokeWidth="2.1"
       strokeLinejoin="round"
     />
   );
 }
 
+function SunOrb({ cx, cy, r, rays = true }: { cx: number; cy: number; r: number; rays?: boolean }) {
+  const inner = r + 3;
+  const outer = r + 6;
+  return (
+    <g>
+      {rays &&
+        SUN_RAY_ANGLES.map((deg) => (
+          <line
+            key={deg}
+            x1={cx}
+            y1={cy - inner}
+            x2={cx}
+            y2={cy - outer}
+            stroke="#ffc83b"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            transform={`rotate(${deg} ${cx} ${cy})`}
+          />
+        ))}
+      <circle cx={cx} cy={cy} r={r} fill="#ffd54f" />
+    </g>
+  );
+}
+
+function MoonCrescent({
+  x = 0,
+  y = 0,
+  scale = 1,
+  showStars = false,
+}: {
+  x?: number;
+  y?: number;
+  scale?: number;
+  showStars?: boolean;
+}) {
+  const transform = x || y || scale !== 1 ? `translate(${x} ${y}) scale(${scale})` : undefined;
+  return (
+    <g transform={transform}>
+      <path
+        d="M24 11A13 13 0 1 0 37 24A9.43 9.43 0 0 1 24 11Z"
+        fill="#cfe3fb"
+        stroke="#e8f3ff"
+        strokeWidth="0.9"
+        strokeLinejoin="round"
+      />
+      {showStars && (
+        <>
+          <path d="M36 9.5L36.9 12.1L39.5 13L36.9 13.9L36 16.5L35.1 13.9L32.5 13L35.1 12.1Z" fill="#ffd54f" />
+          <circle cx="39" cy="20" r="1.3" fill="#b7d5f5" />
+        </>
+      )}
+    </g>
+  );
+}
+
 export function WeatherIcon({ kind, className }: { kind: WeatherIconKind; className?: string }) {
   return (
     <svg className={className} viewBox="0 0 48 48" aria-hidden="true">
+      {kind === 'clear-day' && <SunOrb cx={24} cy={24} r={8.2} />}
+      {kind === 'clear-night' && <MoonCrescent showStars />}
+
+      {kind === 'mostly-sunny-day' && (
+        <>
+          <SunOrb cx={18.5} cy={19} r={7.2} />
+          <CloudShape tx={13} ty={15} scale={0.65} />
+        </>
+      )}
+      {kind === 'mostly-clear-night' && (
+        <>
+          <MoonCrescent x={-3} y={-3} scale={0.86} showStars />
+          <CloudShape tx={13} ty={16} scale={0.64} />
+        </>
+      )}
+
+      {kind === 'partly-day' && (
+        <>
+          <SunOrb cx={31.5} cy={17.5} r={6.6} />
+          <CloudShape tx={-1} ty={7} scale={0.88} />
+        </>
+      )}
+      {kind === 'partly-night' && (
+        <>
+          <MoonCrescent x={14} y={-2} scale={0.72} />
+          <CloudShape tx={-1} ty={7} scale={0.88} />
+        </>
+      )}
+
+      {kind === 'mostly-cloudy-day' && (
+        <>
+          <SunOrb cx={34} cy={16} r={5.4} rays={false} />
+          <CloudShape tx={-1} ty={6} scale={0.94} />
+        </>
+      )}
+      {kind === 'mostly-cloudy-night' && (
+        <>
+          <MoonCrescent x={18} y={-2} scale={0.62} />
+          <CloudShape tx={-1} ty={6} scale={0.94} />
+        </>
+      )}
+
+      {kind === 'overcast' && (
+        <>
+          <CloudShape tx={8} ty={-1} scale={0.78} back />
+          <CloudShape tx={-1} ty={8} scale={0.94} />
+        </>
+      )}
+
       {kind === 'thunderstorm' && (
         <>
           <CloudShape storm />

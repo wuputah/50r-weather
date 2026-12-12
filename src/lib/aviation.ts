@@ -5,8 +5,15 @@ import {
   PRIMARY_METAR_PRIORITY,
   RUNWAY_ENDS,
 } from '~/config/station';
+import { isSolarNight } from '~/lib/solar';
 import { fmt, fresh, localTime, num, tzAbbr } from '~/lib/time';
-import { isSeriousWxToken, parseWxToken } from '~/lib/wxDecode';
+import {
+  classifyWeatherVisual,
+  decodeWeather,
+  isSeriousWxToken,
+  parseWxToken,
+  type WeatherIconKind,
+} from '~/lib/wxDecode';
 import type { CloudLayer, FlightCategory, MetarObservation, WeatherCache } from '~/types/weather';
 
 const CEILING_COVERS = ['BKN', 'OVC', 'OVX', 'VV'] as const;
@@ -84,6 +91,82 @@ export function parseClouds(m: MetarObservation | null | undefined): ParsedCloud
   }
 
   return { layers: [], ceiling: null, clear: null, status: 'Clouds unavailable' };
+}
+
+export interface WeatherTileModel {
+  codeTag: string;
+  label: string;
+  icon: WeatherIconKind;
+  serious: boolean;
+}
+
+const SKY_COVER_RANK: Record<string, number> = {
+  FEW: 1,
+  SCT: 2,
+  BKN: 3,
+  OVC: 4,
+  VV: 4,
+  OVX: 4,
+};
+
+const SKY_VISUALS: ReadonlyArray<{
+  day: { icon: WeatherIconKind; label: string };
+  night: { icon: WeatherIconKind; label: string };
+}> = [
+  { day: { icon: 'clear-day', label: 'Sunny' }, night: { icon: 'clear-night', label: 'Clear' } },
+  {
+    day: { icon: 'mostly-sunny-day', label: 'Mostly sunny' },
+    night: { icon: 'mostly-clear-night', label: 'Mostly clear' },
+  },
+  {
+    day: { icon: 'partly-day', label: 'Partly sunny' },
+    night: { icon: 'partly-night', label: 'Partly cloudy' },
+  },
+  {
+    day: { icon: 'mostly-cloudy-day', label: 'Mostly cloudy' },
+    night: { icon: 'mostly-cloudy-night', label: 'Mostly cloudy' },
+  },
+  { day: { icon: 'overcast', label: 'Overcast' }, night: { icon: 'overcast', label: 'Overcast' } },
+];
+
+export function resolveWeatherTile(
+  metar: MetarObservation | null | undefined,
+  clouds: ParsedClouds,
+  nowMs = Date.now()
+): WeatherTileModel | null {
+  if (!metar) return null;
+
+  const wxRaw = typeof metar.wxString === 'string' ? metar.wxString.trim() : '';
+  if (wxRaw && wxRaw.toUpperCase() !== 'NSW') {
+    const visual = classifyWeatherVisual(wxRaw);
+    return {
+      codeTag: wxRaw,
+      label: decodeWeather(wxRaw) || wxRaw,
+      icon: visual.icon,
+      serious: visual.serious,
+    };
+  }
+
+  const maxRank = clouds.layers.reduce((max, layer) => Math.max(max, SKY_COVER_RANK[layer.cover] || 0), 0);
+  const night = isSolarNight(nowMs);
+  const codeTag = wxRaw.toUpperCase() === 'NSW' ? 'NSW' : 'NO WX';
+
+  if (maxRank === 0 && !clouds.clear) {
+    return {
+      codeTag,
+      label: 'No weather',
+      icon: 'generic',
+      serious: false,
+    };
+  }
+
+  const spec = SKY_VISUALS[maxRank][night ? 'night' : 'day'];
+  return {
+    codeTag,
+    label: spec.label,
+    icon: spec.icon,
+    serious: false,
+  };
 }
 
 export function flightCat(m: MetarObservation | null | undefined): FlightCategory {

@@ -54,19 +54,7 @@ header {
   object-fit: contain;
 }
 
-.header-field {
-  padding: .1em .45em;
-  border-radius: 5px;
-  background: rgba(196, 164, 106, 0.14);
-  border: 1px solid rgba(196, 164, 106, 0.45);
-  color: #f1d496;
-  font-weight: 800;
-  font-size: 1.04em;
-  letter-spacing: .04em;
-  white-space: nowrap;
-}
-
-.header-name {
+.header-title {
   font-size: 1.18em;
   font-weight: 700;
   letter-spacing: .03em;

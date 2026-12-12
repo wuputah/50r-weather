@@ -7,6 +7,7 @@ import {
   formatWindReadout,
   freezingAltitude,
   parseClouds,
+  resolveWeatherTile,
   trend,
   windColor,
   windReadoutColor,
@@ -14,7 +15,6 @@ import {
 import { WeatherIcon } from '~/components/WeatherIcon';
 import { getSolarTimes } from '~/lib/solar';
 import { fmt, num } from '~/lib/time';
-import { classifyWeatherVisual, decodeWeather } from '~/lib/wxDecode';
 import type { MetarObservation } from '~/types/weather';
 
 interface TopMetricsGridProps {
@@ -28,20 +28,14 @@ function fmtEstAlt(z: number): string {
 }
 
 export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
-  const { layers, ceiling, clear, status } = parseClouds(metar);
-  const wxRaw = typeof metar?.wxString === 'string' ? metar.wxString.trim() : '';
-  const hasWeatherTile = Boolean(wxRaw) && wxRaw.toUpperCase() !== 'NSW';
-  const wxDecoded = hasWeatherTile ? decodeWeather(wxRaw) : '';
-  const wxVisual = hasWeatherTile ? classifyWeatherVisual(wxRaw) : null;
+  const clouds = parseClouds(metar);
+  const { layers, ceiling, clear, status } = clouds;
+  const wxTile = resolveWeatherTile(metar, clouds, nowMs);
 
   const visSub = metar
-    ? hasWeatherTile
-      ? metar.visib != null
-        ? ''
-        : 'Visibility unavailable'
-      : metar.visib != null
-        ? 'No weather reported'
-        : 'Visibility unavailable'
+    ? metar.visib != null
+      ? ''
+      : 'Visibility unavailable'
     : 'Observation unavailable';
 
   const condAlt = condensationAltitude(metar);
@@ -118,17 +112,17 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
         </div>
       )}
 
-      <div className={`tilestack${hasWeatherTile ? ' compact-top' : ''}`}>
+      <div className={`tilestack${wxTile ? ' compact-top' : ''}`}>
         <Tile title="Visibility" value={metar?.visib != null ? `${metar.visib} SM` : '—'} sublines={visSub} />
-        {hasWeatherTile && wxVisual && (
-          <div className={`tile weathertile${wxVisual.serious ? ' wx-serious' : ''}`}>
+        {wxTile && (
+          <div className={`tile weathertile${wxTile.serious ? ' wx-serious' : ''}`}>
             <div className="wxhead">
               <h2>Weather</h2>
-              <span className={`wx-code${wxVisual.serious ? ' serious' : ''}`}>{wxRaw}</span>
+              <span className={`wx-code${wxTile.serious ? ' serious' : ''}`}>{wxTile.codeTag}</span>
             </div>
             <div className="wxbody">
-              <WeatherIcon kind={wxVisual.icon} className="wxgraphic" />
-              <div className="wxtext">{wxDecoded || wxRaw}</div>
+              <WeatherIcon kind={wxTile.icon} className="wxgraphic" />
+              <div className="wxtext">{wxTile.label}</div>
             </div>
           </div>
         )}

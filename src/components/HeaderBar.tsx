@@ -18,9 +18,10 @@ export function HeaderBrand() {
         width={100}
         height={100}
       />
-      <span className="header-field">{FIELD_ID}</span>
-      <b className="header-name">{FIELD_NAME}</b>
-      <span className="header-elev">{FIELD_ELEV_FT}&apos; MSL</span>
+      <b className="header-title">
+        {FIELD_ID} · {FIELD_NAME}
+      </b>
+      <span className="header-elev">· {FIELD_ELEV_FT}&apos; MSL</span>
     </div>
   );
 }

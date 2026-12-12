@@ -124,3 +124,8 @@ export function getSolarCountdown(nowMs = Date.now()): SolarCountdown {
   const [tomorrowDawn] = getSolarTimes(nowMs, 1);
   return buildSolarCountdown('NIGHT', tomorrowDawn.label, tomorrowDawn.timestampMs, nowMs, 'night');
 }
+
+export function isSolarNight(nowMs = Date.now()): boolean {
+  const [, sunrise, sunset] = getSolarTimes(nowMs, 0);
+  return nowMs < sunrise.timestampMs || nowMs >= sunset.timestampMs;
+}

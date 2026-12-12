@@ -150,6 +150,15 @@ export type WeatherIconKind =
   | 'rain'
   | 'smoke'
   | 'fog'
+  | 'clear-day'
+  | 'clear-night'
+  | 'mostly-sunny-day'
+  | 'mostly-clear-night'
+  | 'partly-day'
+  | 'partly-night'
+  | 'mostly-cloudy-day'
+  | 'mostly-cloudy-night'
+  | 'overcast'
   | 'generic';
 
 export interface WeatherVisual {
