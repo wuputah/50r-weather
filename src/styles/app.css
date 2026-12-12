@@ -5,9 +5,9 @@
 body {
   margin: 0;
   padding: 6px;
-  background: #081725 !important;
-  color: #f4f7fa;
-  font-family: system-ui, sans-serif;
+  background: #06111c;
+  color: #eef4f9;
+  font-family: system-ui, -apple-system, sans-serif;
   font-size: clamp(10px, min(1.18vw, 1.95vh), 26px);
   min-height: 0;
   height: 100dvh;
@@ -33,9 +33,9 @@ header {
   align-items: center;
   flex-wrap: nowrap;
   gap: 1em;
-  padding: .25em .65em;
-  background: #10283d !important;
-  border-bottom: 1px solid #c4a46a;
+  padding: .28em .7em;
+  background: #0b1a29;
+  border-bottom: 1px solid rgba(196, 164, 106, 0.5);
 }
 
 .header-brand {
@@ -54,21 +54,61 @@ header {
   object-fit: contain;
 }
 
-header b {
-  font-size: 1.3em;
-  letter-spacing: .02em;
+.header-field {
+  padding: .1em .45em;
+  border-radius: 5px;
+  background: rgba(196, 164, 106, 0.14);
+  border: 1px solid rgba(196, 164, 106, 0.45);
+  color: #f1d496;
+  font-weight: 800;
+  font-size: 1.04em;
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+
+.header-name {
+  font-size: 1.18em;
+  font-weight: 700;
+  letter-spacing: .03em;
+  color: #eef4f9;
+  white-space: nowrap;
+}
+
+.header-elev {
+  font-size: .92em;
+  font-weight: 500;
+  color: #8eaac2;
+  white-space: nowrap;
 }
 
 #clock {
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: .45em;
+  font-weight: 600;
   white-space: nowrap;
   text-align: right;
-  font-size: 1.16em;
+  font-size: 1.06em;
+  font-variant-numeric: tabular-nums;
+  color: #dce9f5;
+}
+
+.clock-zulu {
+  display: inline-block;
+  padding: .12em .42em;
+  border-radius: 5px;
+  background: #07121d;
+  border: 1px solid rgba(138, 178, 210, 0.22);
+  color: #7cc4f5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .9em;
+  font-weight: 700;
+  letter-spacing: .04em;
 }
 
 small,
 .muted {
-  color: #b6cadd;
+  color: #93afc7;
 }
 
 main {
@@ -86,10 +126,11 @@ h1 {
 }
 
 h2 {
-  font-size: 1em;
+  font-size: .78em;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: .1em;
-  color: #b8d3e9;
+  letter-spacing: .11em;
+  color: #8cb0ce;
   margin: 0 0 .4em;
 }
 
@@ -98,19 +139,19 @@ h2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 3.5fr) repeat(3, minmax(0, 1fr));
   align-items: stretch;
-  gap: .35em;
-  margin: .35em 0;
+  gap: .38em;
+  margin: .32em 0 .38em;
   min-height: 0;
   height: 28vh;
 }
 
 .tile,
 section {
-  background: linear-gradient(155deg, #19384c, #102638) !important;
-  border: 1px solid #426074 !important;
+  background: #0d1e2f;
+  border: 1px solid rgba(138, 178, 210, 0.16);
   border-radius: 10px;
-  padding: .42em;
-  box-shadow: 0 2px 5px #0002;
+  padding: .46em .52em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 4px 14px rgba(0, 0, 0, 0.28);
 }
 
 .tile {
@@ -118,8 +159,8 @@ section {
 }
 
 .tile h2 {
-  letter-spacing: .04em;
-  font-size: .85em;
+  letter-spacing: .09em;
+  font-size: .78em;
   margin: 0 0 .35em;
 }
 
@@ -131,6 +172,8 @@ section {
 
 .tile .value {
   font-size: 1.85em;
+  font-weight: 700;
+  letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   margin: .1em 0;
@@ -165,9 +208,10 @@ section {
   display: flex;
   align-items: baseline;
   gap: .35em;
-  padding: .2em .38em;
-  border-radius: 5px;
-  background: #0d253988;
+  padding: .24em .42em;
+  border-radius: 6px;
+  background: rgba(8, 21, 35, 0.72);
+  border: 1px solid rgba(138, 178, 210, 0.1);
   font-size: .82em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -178,8 +222,8 @@ section {
   flex-direction: column;
   align-items: stretch;
   gap: .08em;
-  background: #0d2539;
-  border: 1px solid #c4a46a;
+  background: #081523;
+  border: 1px solid rgba(196, 164, 106, 0.65);
   color: #fff;
   font-weight: 700;
 }
@@ -255,7 +299,7 @@ table {
 td,
 th {
   padding: .32em .15em;
-  border-bottom: 1px solid #35556e;
+  border-bottom: 1px solid rgba(138, 178, 210, 0.12);
 }
 
 pre {
@@ -269,7 +313,7 @@ footer {
   flex: none;
   margin-top: auto;
   padding: .15em .8em;
-  color: #b6cadd;
+  color: #7c99b2;
   font-size: .65em;
 }
 
@@ -309,48 +353,107 @@ header:hover #controls,
 
 #controls button {
   padding: .22em .6em;
-  border: 1px solid #55748a;
-  background: #24455e;
+  border: 1px solid rgba(138, 178, 210, 0.24);
+  background: #142c41;
+  border-radius: 6px;
   font-size: max(11px, .78em);
   white-space: nowrap;
 }
 
 #controls button:hover,
 #controls button:focus-visible {
-  background: #315675;
+  background: #21425d;
 }
+
+/* Status banner & regional pills */
+.statusstrip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5em;
+  flex-wrap: wrap;
+  padding: .05em .08em;
+  font-size: .92em;
+}
+
+.status-primary {
+  display: flex;
+  align-items: center;
+  gap: .45em;
+  flex-wrap: wrap;
+}
+
+.status-nearby {
+  display: flex;
+  align-items: center;
+  gap: .35em;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.nearby-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .3em;
+  padding: .12em .46em;
+  border-radius: 5px;
+  background: #0d1e2f;
+  border: 1px solid rgba(138, 178, 210, 0.16);
+  font-size: .82em;
+  font-variant-numeric: tabular-nums;
+  color: #9bb6cd;
+}
+
+.nearby-pill b {
+  color: #eef4f9;
+  font-weight: 700;
+}
+
+.nearby-dot {
+  width: .5em;
+  height: .5em;
+  border-radius: 50%;
+  flex: none;
+}
+
+.nearby-pill.vfr .nearby-dot { background: #00c853; }
+.nearby-pill.mvfr .nearby-dot { background: #2979ff; }
+.nearby-pill.ifr .nearby-dot { background: #ff4545; }
+.nearby-pill.lifr .nearby-dot { background: #e040fb; }
 
 /* Flight category badges */
 .stationlabel {
-  color: #f4f7fa;
+  color: #eef4f9;
   font-weight: 700;
-  font-size: 1.08em;
+  font-size: 1.05em;
 }
 
 .flightbadge {
   display: inline-block;
   padding: .12em .5em;
-  border-radius: 4px;
-  font-weight: bold;
-  font-size: 1.08em;
-  background: #44515d;
-  color: white;
+  border-radius: 5px;
+  font-weight: 700;
+  font-size: .95em;
+  letter-spacing: .03em;
+  background: #3a4754;
+  color: #ffffff;
 }
 
 .flightbadge.vfr {
-  background: #008000;
+  background: #147a3d;
 }
 
 .flightbadge.mvfr {
-  background: #235ba5;
+  background: #1e56a0;
 }
 
 .flightbadge.ifr {
-  background: #a52c35;
+  background: #a82834;
 }
 
 .flightbadge.lifr {
-  background: #8c327f;
+  background: #812b78;
 }
 
 /* Wind & runway tile */
@@ -410,9 +513,10 @@ header:hover #controls,
 }
 
 .windcard {
-  background: #0d2539;
-  border-radius: 5px;
-  padding: .25em .4em;
+  background: #081523;
+  border: 1px solid rgba(138, 178, 210, 0.12);
+  border-radius: 7px;
+  padding: .28em .45em;
   display: grid;
   gap: .08em;
   line-height: 1.1;
@@ -466,7 +570,7 @@ header:hover #controls,
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  gap: .35em;
+  gap: .38em;
 }
 
 .leftstack {
@@ -474,7 +578,7 @@ header:hover #controls,
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
   align-content: stretch;
-  gap: .35em;
+  gap: .38em;
 }
 
 /* Hourly forecast table */
@@ -485,8 +589,8 @@ header:hover #controls,
 .forecast th:first-child,
 .forecast td:first-child {
   text-align: left;
-  color: #b8d3e9;
-  font-weight: bold;
+  color: #8cb0ce;
+  font-weight: 600;
 }
 
 .forecast th:first-child {
@@ -496,7 +600,7 @@ header:hover #controls,
 .forecast td,
 .forecast th {
   font-size: 1em;
-  padding: .15em .08em;
+  padding: .16em .08em;
 }
 
 .forecast td {
@@ -504,11 +608,11 @@ header:hover #controls,
 }
 
 .forecast tr:nth-child(even) {
-  background: #ffffff05;
+  background: rgba(255, 255, 255, 0.025);
 }
 
 .forecast tr:first-child {
-  background: #0d2539;
+  background: #081523;
 }
 
 .forecast .vfr,
@@ -544,7 +648,7 @@ header:hover #controls,
 /* Advisories bar */
 .advisory {
   font-size: .83em;
-  padding: .4vw .65vw;
+  padding: .42em .58em;
 }
 
 .advisory h2 {
@@ -562,7 +666,7 @@ header:hover #controls,
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 2.55fr);
-  gap: .35em;
+  gap: .38em;
 }
 
 .bottomreports section {
@@ -571,7 +675,7 @@ header:hover #controls,
 }
 
 .bottomreports h2 {
-  font-size: .82em;
+  font-size: .76em;
 }
 
 .daylight > div {
@@ -639,10 +743,10 @@ header:hover #controls,
 .segctrl {
   display: inline-flex;
   align-items: stretch;
-  border: 1px solid #486982;
+  border: 1px solid rgba(138, 178, 210, 0.24);
   border-radius: 6px;
   overflow: hidden;
-  background: #142c41;
+  background: #081523;
 }
 
 .segctrl button,
@@ -654,7 +758,7 @@ header:hover #controls,
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: #cfe0ee;
+  color: #b7cee2;
   font-size: .76em;
   font-variant-numeric: tabular-nums;
   line-height: 1.25;
@@ -663,19 +767,19 @@ header:hover #controls,
 .segctrl button + button,
 .segctrl button + a,
 .segctrl a + button {
-  border-left: 1px solid #35556e;
+  border-left: 1px solid rgba(138, 178, 210, 0.16);
 }
 
 .segctrl button:hover,
 .segctrl button:focus-visible,
 .segctrl a:hover,
 .segctrl a:focus-visible {
-  background: #21425d;
+  background: #173047;
   color: #ffffff;
 }
 
 .segctrl button.active {
-  background: #225475;
+  background: #1d4464;
   color: #e6fbff;
   box-shadow: inset 0 -2px 0 #5ee3ff;
 }
@@ -688,10 +792,10 @@ header:hover #controls,
 
 .toolpill {
   padding: .2em .6em;
-  border: 1px solid #486982;
+  border: 1px solid rgba(138, 178, 210, 0.24);
   border-radius: 6px;
-  background: #1a374e;
-  color: #dceaf5;
+  background: #081523;
+  color: #cde0f0;
   font-size: .76em;
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
@@ -699,7 +803,7 @@ header:hover #controls,
 
 .toolpill:hover,
 .toolpill:focus-visible {
-  background: #264a66;
+  background: #173047;
   color: #ffffff;
 }
 
@@ -714,7 +818,9 @@ header:hover #controls,
   aspect-ratio: auto;
   position: relative;
   overflow: hidden;
-  background: #172735;
+  border-radius: 7px;
+  border: 1px solid rgba(138, 178, 210, 0.14);
+  background: #0b1927;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -722,7 +828,7 @@ header:hover #controls,
 }
 
 #radarbox:focus-visible {
-  outline: 1px solid #55748a;
+  outline: 1px solid rgba(138, 178, 210, 0.35);
   outline-offset: -1px;
 }
 
@@ -759,10 +865,10 @@ header:hover #controls,
   z-index: 4;
   display: flex;
   flex-direction: column;
-  border: 1px solid #55748a;
+  border: 1px solid rgba(138, 178, 210, 0.24);
   border-radius: 6px;
   overflow: hidden;
-  background: rgba(16, 40, 61, 0.88);
+  background: rgba(8, 21, 35, 0.88);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 
@@ -776,16 +882,16 @@ header:hover #controls,
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: #f4f7fa;
+  color: #eef4f9;
 }
 
 .radarzoom button + button {
-  border-top: 1px solid #426074;
+  border-top: 1px solid rgba(138, 178, 210, 0.16);
 }
 
 .radarzoom button:hover,
 .radarzoom button:focus-visible {
-  background: rgba(49, 86, 117, 0.9);
+  background: rgba(29, 68, 100, 0.92);
 }
 
 .radarzoom svg {
@@ -801,10 +907,10 @@ header:hover #controls,
   max-width: min(24em, calc(100% - 16px));
   padding: .4em .55em;
   border-radius: 7px;
-  background: rgba(8, 23, 37, 0.94);
-  border: 1px solid #55748a;
+  background: rgba(7, 19, 31, 0.95);
+  border: 1px solid rgba(138, 178, 210, 0.28);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
-  color: #f4f7fa;
+  color: #eef4f9;
   font-size: max(11px, .72em);
   line-height: 1.3;
 }
@@ -864,9 +970,9 @@ header:hover #controls,
   pointer-events: none;
   max-width: calc(100% - 56px);
   padding: .24em .55em;
-  border: 1px solid rgba(85, 116, 138, 0.75);
+  border: 1px solid rgba(138, 178, 210, 0.24);
   border-radius: 6px;
-  background: rgba(11, 29, 46, 0.84);
+  background: rgba(8, 21, 35, 0.86);
   color: #dceaf5;
   font-size: max(10px, .72em);
   font-variant-numeric: tabular-nums;

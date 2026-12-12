@@ -1,6 +1,6 @@
 import clubLogoUrl from '~/assets/club-logo.png?url';
-import { FIELD_TITLE } from '~/config/station';
-import { formatHeaderClock } from '~/lib/time';
+import { FIELD_ELEV_FT, FIELD_ID, FIELD_NAME } from '~/config/station';
+import { formatHeaderClockParts } from '~/lib/time';
 
 interface HeaderBarProps {
   clockNowMs: number;
@@ -18,12 +18,16 @@ export function HeaderBrand() {
         width={100}
         height={100}
       />
-      <b>{FIELD_TITLE}</b>
+      <span className="header-field">{FIELD_ID}</span>
+      <b className="header-name">{FIELD_NAME}</b>
+      <span className="header-elev">{FIELD_ELEV_FT}&apos; MSL</span>
     </div>
   );
 }
 
 export function HeaderBar({ clockNowMs, onRefreshSweep, onSleepScreen }: HeaderBarProps) {
+  const { local, zulu } = formatHeaderClockParts(clockNowMs);
+
   return (
     <header>
       <HeaderBrand />
@@ -51,7 +55,10 @@ export function HeaderBar({ clockNowMs, onRefreshSweep, onSleepScreen }: HeaderB
           Sleep Screen
         </button>
       </div>
-      <span id="clock">{formatHeaderClock(clockNowMs)}</span>
+      <span id="clock">
+        <span className="clock-local">{local}</span>
+        <span className="clock-zulu">{zulu}</span>
+      </span>
     </header>
   );
 }

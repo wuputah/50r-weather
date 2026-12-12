@@ -7,7 +7,7 @@ export interface RadarAirport {
 
 export const FIELD_ID = '50R';
 export const FIELD_NAME = 'LOCKHART MUNICIPAL';
-export const FIELD_TITLE = '50R · LOCKHART MUNICIPAL • 532\' MSL';
+export const FIELD_TITLE = '50R · LOCKHART MUNICIPAL · 532\' MSL';
 export const FIELD_ELEV_FT = 532;
 export const FIELD_LAT = 29.8503;
 export const FIELD_LON = -97.6724;

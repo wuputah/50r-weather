@@ -46,14 +46,17 @@ export function localTime(t: number | Date): string {
   return localTimeFmt.format(t instanceof Date ? t : new Date(t));
 }
 
-export function formatHeaderClock(nowMs: number): string {
+export function formatHeaderClockParts(nowMs: number): { local: string; zulu: string } {
   const now = new Date(nowMs);
-  return (
-    headerClockFmt.format(now) +
-    ` ${tzAbbr(now)} • ` +
-    now.toISOString().slice(11, 16).replace(':', '') +
-    'Z'
-  );
+  return {
+    local: `${headerClockFmt.format(now)} ${tzAbbr(now)}`,
+    zulu: `${now.toISOString().slice(11, 16).replace(':', '')}Z`,
+  };
+}
+
+export function formatHeaderClock(nowMs: number): string {
+  const { local, zulu } = formatHeaderClockParts(nowMs);
+  return `${local} · ${zulu}`;
 }
 
 export function localHour(nowMs = Date.now()): number {

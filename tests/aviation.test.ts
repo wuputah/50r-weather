@@ -15,11 +15,13 @@ import {
   nextWholeHourMs,
   parseClouds,
   parseReportLines,
+  selectNearbyStatuses,
   selectPrimaryMetar,
   trend,
 } from '~/lib/aviation';
 import { getMockWeather } from '~/lib/mock';
 import { getSolarTimes } from '~/lib/solar';
+import { formatHeaderClockParts } from '~/lib/time';
 import { decodeWeather, decodeWxToken } from '~/lib/wxDecode';
 import type { MetarObservation, WeatherCache } from '~/types/weather';
 
@@ -130,6 +132,26 @@ describe('wind components & primary METAR selection', () => {
     };
     const { metar } = selectPrimaryMetar(cache, nowMs);
     expect(metar?.icaoId).toBe('KAUS');
+
+    const nearbyCache: WeatherCache = {
+      metar: {
+        fetched: nowSec,
+        data: [
+          { icaoId: 'KHYI', obsTime: nowSec - 120, fltCat: 'VFR' },
+          { icaoId: 'KAUS', obsTime: nowSec - 120, fltCat: 'MVFR' },
+          { icaoId: 'KT20', obsTime: nowSec - 120, fltCat: 'IFR' },
+          { icaoId: 'KSAT', obsTime: nowSec - 6000, fltCat: 'VFR' }, // stale (>90m)
+        ],
+      },
+    };
+    expect(selectNearbyStatuses(nearbyCache, 'KHYI', nowMs)).toEqual([
+      { id: 'KAUS', cat: 'MVFR' },
+      { id: 'T20', cat: 'IFR' },
+    ]);
+
+    const clock = formatHeaderClockParts(Date.UTC(2026, 11, 12, 3, 48, 0));
+    expect(clock.zulu).toBe('0348Z');
+    expect(clock.local).toContain('CST');
   });
 
   it('computes runway 18/36 wind components and calm preference', () => {

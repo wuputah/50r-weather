@@ -3,6 +3,7 @@ import {
   ALOFT_PRESSURE_LEVELS,
   FIELD_ELEV_FT,
   PRIMARY_METAR_PRIORITY,
+  RADAR_AIRPORTS,
   RUNWAY_ENDS,
 } from '~/config/station';
 import { fmt, fresh, localTime, num, tzAbbr } from '~/lib/time';
@@ -159,6 +160,16 @@ export function windColor(n: number | null | undefined): string {
   return !num(n) ? '#aab5bf' : n <= 10 ? '#00c853' : n < 20 ? '#ffd740' : '#ff4545';
 }
 
+function latestFreshStationReport(
+  reports: readonly MetarObservation[],
+  icaoId: string,
+  nowSec: number
+): MetarObservation | undefined {
+  return reports
+    .filter((x) => x.icaoId === icaoId && num(x.obsTime) && nowSec - x.obsTime >= -300 && nowSec - x.obsTime <= 5400)
+    .sort((a, b) => b.obsTime - a.obsTime)[0];
+}
+
 export function selectPrimaryMetar(
   data: WeatherCache,
   nowMs = Date.now()
@@ -167,12 +178,43 @@ export function selectPrimaryMetar(
   const reports = fresh(data, 'metar', 10800, nowMs) || [];
 
   for (const id of PRIMARY_METAR_PRIORITY) {
-    const r = reports
-      .filter((x) => x.icaoId === id && num(x.obsTime) && now - x.obsTime >= -300 && now - x.obsTime <= 5400)
-      .sort((a, b) => b.obsTime - a.obsTime)[0];
+    const r = latestFreshStationReport(reports, id, now);
     if (r) return { metar: r, reports };
   }
   return { metar: null, reports };
+}
+
+export interface NearbyStationStatus {
+  id: string;
+  cat: FlightCategory;
+}
+
+const NEARBY_STATUS_IDS = ['KHYI', 'KAUS', 'KBAZ', 'KSAT', 'KGTU', 'T20'] as const;
+
+export function selectNearbyStatuses(
+  data: WeatherCache,
+  primaryIcaoId?: string | null,
+  nowMs = Date.now(),
+  limit = 5
+): NearbyStationStatus[] {
+  const now = nowMs / 1000;
+  const reports = fresh(data, 'metar', 10800, nowMs) || [];
+  const items: NearbyStationStatus[] = [];
+
+  for (const id of NEARBY_STATUS_IDS) {
+    const airport = RADAR_AIRPORTS.find((a) => a.id === id);
+    const metarId = airport?.metarId || id;
+    if (primaryIcaoId && metarId === primaryIcaoId) continue;
+
+    const r = latestFreshStationReport(reports, metarId, now);
+    const cat = flightCat(r);
+    if (cat === 'Unknown') continue;
+
+    items.push({ id, cat });
+    if (items.length >= limit) break;
+  }
+
+  return items;
 }
 
 export function formatWindReadout(m: MetarObservation | null | undefined): string {
