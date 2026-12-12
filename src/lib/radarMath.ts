@@ -1,6 +1,12 @@
-import { FIELD_LAT, RADAR_AIRPORTS } from '~/config/station';
+import { ADSB_STALE_MS, FIELD_LAT, FIELD_LON, RADAR_AIRPORTS } from '~/config/station';
 import { flightCat } from '~/lib/aviation';
 import { fresh, num } from '~/lib/time';
+import {
+  extrapolateAircraftPosition,
+  filterTrafficAircraft,
+  isLowAltitudeAircraft,
+} from '~/lib/traffic';
+import type { TrafficAircraft, TrafficFilterMode, TrafficSnapshot } from '~/types/traffic';
 import type { FlightCategory, MetarObservation, WeatherCache } from '~/types/weather';
 
 const BARB_COLOR = '#ffffff';
@@ -53,6 +59,24 @@ export function buildBarbFeathers(
   return { feathers, insetSingleHalf: Math.max(sRounded, gRounded) === 5 };
 }
 
+function computeWindBarbLayout(
+  m: MetarObservation,
+  scale: number
+): { feathers: BarbFeather[]; insetSingleHalf: boolean; staffLen: number; step: number; pennantBase: number } | null {
+  if (!num(m.wspd) || m.wspd <= 0 || !num(m.wdir)) return null;
+  const dotR = 5.5 * scale;
+  const { feathers, insetSingleHalf } = buildBarbFeathers(m.wspd, m.wgst);
+  const step = 4.2 * scale;
+  const pennantBase = 5.5 * scale;
+
+  let slotHeight = insetSingleHalf ? step : 0;
+  for (const f of feathers) {
+    slotHeight += f.type === 'pennant' ? pennantBase + step * 0.45 : step;
+  }
+  const staffLen = Math.max(28 * scale, dotR + slotHeight + 6 * scale);
+  return { feathers, insetSingleHalf, staffLen, step, pennantBase };
+}
+
 export function drawWindBarb(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -78,20 +102,13 @@ export function drawWindBarb(
     return;
   }
 
-  if (!num(m.wdir)) return;
+  const layout = computeWindBarbLayout(m, scale);
+  if (!layout || !num(m.wdir)) return;
 
-  const { feathers, insetSingleHalf } = buildBarbFeathers(m.wspd, m.wgst);
+  const { feathers, insetSingleHalf, staffLen, step, pennantBase } = layout;
   const barbLen = 10 * scale;
   const halfLen = 5.5 * scale;
   const slant = 3.5 * scale;
-  const step = 4.2 * scale;
-  const pennantBase = 5.5 * scale;
-
-  let slotHeight = insetSingleHalf ? step : 0;
-  for (const f of feathers) {
-    slotHeight += f.type === 'pennant' ? pennantBase + step * 0.45 : step;
-  }
-  const staffLen = Math.max(28 * scale, dotR + slotHeight + 6 * scale);
 
   const traceFeather = (pos: number, f: BarbFeather, halfOnly = false) => {
     if (f.type === 'pennant') {
@@ -360,6 +377,12 @@ export function computeRadarVectorScale(viewportW: number, viewportH: number): n
   return Math.max(0.85, Math.min(2, Math.min(viewportW / 440, viewportH / 330)));
 }
 
+export const STATION_VECTOR_SCALE = 0.8;
+
+export function stationLabelFontPx(stationScale: number): number {
+  return Math.max(8, Math.round(11 * stationScale));
+}
+
 function buildProjectedStations(
   world: number,
   left: number,
@@ -441,6 +464,306 @@ export interface HoveredStationHit {
   rect: DOMRect;
 }
 
+export interface ProjectedAircraft {
+  ac: TrafficAircraft;
+  x: number;
+  y: number;
+  lat: number;
+  lon: number;
+  color: string;
+  isLowAlt: boolean;
+  distSqFromField: number;
+}
+
+export type HoveredRadarHit =
+  | {
+      kind: 'station';
+      s: ProjectedStation;
+      boxX: number;
+      boxY: number;
+      rect: DOMRect;
+    }
+  | {
+      kind: 'aircraft';
+      ac: TrafficAircraft;
+      boxX: number;
+      boxY: number;
+      rect: DOMRect;
+    };
+
+const LOW_ALT_TRAFFIC_COLOR = '#5ee3ff';
+const HIGH_ALT_TRAFFIC_COLOR = '#9dc4e4';
+const GROUND_TRAFFIC_COLOR = '#8ea6ba';
+
+export function projectAircraft(
+  zoom: number,
+  centerLat: number,
+  centerLon: number,
+  viewportW: number,
+  viewportH: number,
+  snapshot: TrafficSnapshot | null | undefined,
+  filterMode: TrafficFilterMode = 'low',
+  nowMs = Date.now()
+): ProjectedAircraft[] {
+  if (
+    !snapshot ||
+    !snapshot.aircraft.length ||
+    snapshot.fetchedMs <= 0 ||
+    nowMs - snapshot.fetchedMs > ADSB_STALE_MS ||
+    viewportW <= 0 ||
+    viewportH <= 0
+  ) {
+    return [];
+  }
+
+  const filtered = filterTrafficAircraft(snapshot.aircraft, filterMode, zoom);
+  if (!filtered.length) return [];
+
+  const world = 256 * 2 ** zoom;
+  const left = lonToWorldX(centerLon, world) - viewportW / 2;
+  const top = latToWorldY(centerLat, world) - viewportH / 2;
+  const margin = 60;
+  const cosFieldLat = Math.cos((FIELD_LAT * Math.PI) / 180);
+
+  const result: ProjectedAircraft[] = [];
+  for (const ac of filtered) {
+    const pos = extrapolateAircraftPosition(ac, snapshot.fetchedMs, nowMs);
+    const x = lonToWorldX(pos.lon, world) - left;
+    const y = latToWorldY(pos.lat, world) - top;
+    if (x < -margin || x > viewportW + margin || y < -margin || y > viewportH + margin) {
+      continue;
+    }
+    const isLowAlt = isLowAltitudeAircraft(ac);
+    const color = ac.onGround
+      ? GROUND_TRAFFIC_COLOR
+      : isLowAlt
+        ? LOW_ALT_TRAFFIC_COLOR
+        : HIGH_ALT_TRAFFIC_COLOR;
+    const dLat = pos.lat - FIELD_LAT;
+    const dLon = (pos.lon - FIELD_LON) * cosFieldLat;
+    result.push({
+      ac,
+      x,
+      y,
+      lat: pos.lat,
+      lon: pos.lon,
+      color,
+      isLowAlt,
+      distSqFromField: dLat * dLat + dLon * dLon,
+    });
+  }
+
+  // Sort high-altitude / ground first so low-altitude traffic draws on top
+  result.sort((a, b) => {
+    const rankA = a.ac.onGround ? 0 : a.isLowAlt ? 2 : 1;
+    const rankB = b.ac.onGround ? 0 : b.isLowAlt ? 2 : 1;
+    if (rankA !== rankB) return rankA - rankB;
+    return b.distSqFromField - a.distSqFromField;
+  });
+
+  return result;
+}
+
+export interface ScreenBox {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export function boxesOverlap(a: ScreenBox, b: ScreenBox): boolean {
+  return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+}
+
+export function placeLabelBox(
+  candidates: readonly ScreenBox[],
+  occupied: ScreenBox[],
+  viewportW: number,
+  viewportH: number,
+  margin = 4
+): number {
+  for (let i = 0; i < candidates.length; i++) {
+    const box = candidates[i];
+    if (box.x1 < margin || box.x2 > viewportW - margin || box.y1 < margin || box.y2 > viewportH - margin) {
+      continue;
+    }
+    if (!occupied.some((o) => boxesOverlap(box, o))) {
+      occupied.push(box);
+      return i;
+    }
+  }
+  return -1;
+}
+
+export interface PlacedStationLabel {
+  s: ProjectedStation;
+  x: number;
+  y: number;
+  box: ScreenBox;
+}
+
+export interface StationLabelLayout {
+  labels: PlacedStationLabel[];
+  byId: Map<string, PlacedStationLabel>;
+  occupied: ScreenBox[];
+}
+
+const STATION_PRIORITY_ORDER = [
+  '50R',
+  'KHYI',
+  'KAUS',
+  'KSAT',
+  'KBAZ',
+  'KEDC',
+  'KGTU',
+  'KSSF',
+  'T20',
+  '3T5',
+  'KGYB',
+] as const;
+
+const STATION_PRIORITY_RANK = new Map<string, number>(
+  STATION_PRIORITY_ORDER.map((id, idx) => [id, idx])
+);
+
+function appendStationObstacleBoxes(
+  s: ProjectedStation,
+  scale: number,
+  occupied: ScreenBox[]
+): void {
+  const hasCalmRing = s.id !== '50R' && s.m && s.m.wspd === 0;
+  const dotPad = (hasCalmRing ? 10 : 7) * scale;
+  occupied.push({
+    x1: s.x - dotPad,
+    y1: s.y - dotPad,
+    x2: s.x + dotPad,
+    y2: s.y + dotPad,
+  });
+
+  if (s.id === '50R' || !s.m || !num(s.m.wdir)) return;
+  const barb = computeWindBarbLayout(s.m, scale);
+  if (!barb) return;
+
+  const angle = (s.m.wdir * Math.PI) / 180;
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  const segHalf = 5 * scale;
+  const steps = 4;
+  for (let i = 1; i <= steps; i++) {
+    const r = 10 * scale + ((barb.staffLen - 10 * scale) * i) / steps;
+    const lx = i >= steps - 1 ? 4.5 * scale : 0;
+    const ly = -r;
+    const wx = s.x + lx * cosA - ly * sinA;
+    const wy = s.y + lx * sinA + ly * cosA;
+    occupied.push({
+      x1: wx - segHalf,
+      y1: wy - segHalf,
+      x2: wx + segHalf,
+      y2: wy + segHalf,
+    });
+  }
+}
+
+export function layoutStationLabels(
+  stations: readonly ProjectedStation[],
+  viewportW: number,
+  viewportH: number,
+  scale: number,
+  measureWidth?: (text: string) => number
+): StationLabelLayout {
+  const occupied: ScreenBox[] = [];
+  const labels: PlacedStationLabel[] = [];
+  const byId = new Map<string, PlacedStationLabel>();
+
+  if (viewportW <= 0 || viewportH <= 0) {
+    return { labels, byId, occupied };
+  }
+
+  const fontPx = stationLabelFontPx(scale);
+  const textH = fontPx * 1.05;
+  const measure = measureWidth ?? ((text: string) => text.length * fontPx * 0.68);
+  const margin = 24;
+
+  const visibleStations = stations.filter(
+    (s) =>
+      s.x >= -margin &&
+      s.x <= viewportW + margin &&
+      s.y >= -margin &&
+      s.y <= viewportH + margin
+  );
+
+  for (const s of visibleStations) {
+    appendStationObstacleBoxes(s, scale, occupied);
+  }
+
+  const prioritized = [...visibleStations].sort((a, b) => {
+    const rankA = STATION_PRIORITY_RANK.get(a.id) ?? 999;
+    const rankB = STATION_PRIORITY_RANK.get(b.id) ?? 999;
+    return rankA - rankB;
+  });
+
+  for (const s of prioritized) {
+    const hasCalmRing = s.id !== '50R' && s.m && s.m.wspd === 0;
+    const hasBarb = s.id !== '50R' && s.m && num(s.m.wspd) && s.m.wspd > 0 && num(s.m.wdir);
+    const preferRight =
+      hasBarb && num(s.m?.wdir) ? ((s.m.wdir % 360) + 360) % 360 >= 180 : true;
+
+    const textW = measure(s.id);
+    const dotPad = (hasCalmRing ? 10 : 7) * scale;
+    const offsetX = dotPad + 1.5 * scale;
+    const rightX = s.x + offsetX;
+    const leftX = s.x - offsetX - textW;
+    const centerX = s.x - textW / 2;
+
+    const aboveY = s.y - textH - 2 * scale;
+    const belowY = s.y + 3 * scale;
+    const midY = s.y - textH / 2;
+    const clearBelowY = s.y + dotPad + 2 * scale;
+    const clearAboveY = s.y - dotPad - textH - 2 * scale;
+
+    const rightSlots = [
+      { x: rightX, y: aboveY },
+      { x: rightX, y: belowY },
+      { x: rightX, y: midY },
+    ];
+    const leftSlots = [
+      { x: leftX, y: aboveY },
+      { x: leftX, y: belowY },
+      { x: leftX, y: midY },
+    ];
+    const centerSlots = [
+      { x: centerX, y: clearBelowY },
+      { x: centerX, y: clearAboveY },
+    ];
+
+    const slots = preferRight
+      ? [...rightSlots, ...leftSlots, ...centerSlots]
+      : [...leftSlots, ...rightSlots, ...centerSlots];
+
+    const candidateBoxes: ScreenBox[] = slots.map((slot) => ({
+      x1: slot.x - 1,
+      y1: slot.y - 0.5,
+      x2: slot.x + textW + 1,
+      y2: slot.y + textH + 0.5,
+    }));
+
+    const pickedIdx = placeLabelBox(candidateBoxes, occupied, viewportW, viewportH, 4);
+    if (pickedIdx < 0) continue;
+
+    const slot = slots[pickedIdx];
+    const placed: PlacedStationLabel = {
+      s,
+      x: slot.x,
+      y: slot.y,
+      box: candidateBoxes[pickedIdx],
+    };
+    labels.push(placed);
+    byId.set(s.id, placed);
+  }
+
+  return { labels, byId, occupied };
+}
+
 export function findHoveredStation(
   rb: HTMLElement,
   clientX: number,
@@ -456,11 +779,12 @@ export function findHoveredStation(
   const cursorX = clientX - rect.left;
   const cursorY = clientY - rect.top;
   const vectorScale = computeRadarVectorScale(rect.width, rect.height);
+  const stationScale = vectorScale * STATION_VECTOR_SCALE;
   const { stations } = projectViewport(zoom, centerLat, centerLon, rect.width, rect.height, data, nowMs);
+  const layout = layoutStationLabels(stations, rect.width, rect.height, stationScale);
 
   const dotHitRadius = Math.max(16, 12 * vectorScale);
-  const labelSpan = 42 * vectorScale;
-  const labelHalfH = Math.max(10, 8 * vectorScale);
+  const labelPad = 4 * vectorScale;
 
   let best: HoveredStationHit | null = null;
   let bestScore = Infinity;
@@ -468,17 +792,18 @@ export function findHoveredStation(
     const boxX = s.x;
     const boxY = s.y;
     const dotDist = Math.hypot(cursorX - boxX, cursorY - boxY);
-    const pos = stationLabelPos(s, vectorScale);
-    const labelLeft = pos.align === 'right' ? s.x - labelSpan : boxX;
-    const labelRight = pos.align === 'right' ? boxX : s.x + labelSpan;
-    const labelY = pos.y - 4 * vectorScale;
+    const label = layout.byId.get(s.id);
     const inLabel =
-      cursorX >= labelLeft && cursorX <= labelRight && Math.abs(cursorY - labelY) <= labelHalfH;
+      label !== undefined &&
+      cursorX >= label.box.x1 - labelPad &&
+      cursorX <= label.box.x2 + labelPad &&
+      cursorY >= label.box.y1 - labelPad &&
+      cursorY <= label.box.y2 + labelPad;
     const score =
       dotDist <= dotHitRadius
         ? dotDist
-        : inLabel
-          ? Math.abs(cursorY - labelY) + dotHitRadius
+        : inLabel && label
+          ? Math.abs(cursorY - (label.box.y1 + label.box.y2) / 2) + dotHitRadius
           : Infinity;
     if (score < bestScore) {
       bestScore = score;
@@ -486,4 +811,78 @@ export function findHoveredStation(
     }
   }
   return best;
+}
+
+export function findHoveredTarget(
+  rb: HTMLElement,
+  clientX: number,
+  clientY: number,
+  zoom: number,
+  centerLat: number,
+  centerLon: number,
+  data: WeatherCache,
+  weatherNowMs: number,
+  traffic?: {
+    enabled: boolean;
+    snapshot: TrafficSnapshot | null;
+    filterMode: TrafficFilterMode;
+    nowMs: number;
+  }
+): HoveredRadarHit | null {
+  const stationHit = findHoveredStation(
+    rb,
+    clientX,
+    clientY,
+    zoom,
+    centerLat,
+    centerLon,
+    data,
+    weatherNowMs
+  );
+
+  if (!traffic?.enabled || !traffic.snapshot?.aircraft.length) {
+    return stationHit ? { kind: 'station', ...stationHit } : null;
+  }
+
+  const rect = rb.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const cursorX = clientX - rect.left;
+  const cursorY = clientY - rect.top;
+  const vectorScale = computeRadarVectorScale(rect.width, rect.height);
+  const acHitRadius = Math.max(14, 11 * vectorScale);
+
+  const projected = projectAircraft(
+    zoom,
+    centerLat,
+    centerLon,
+    rect.width,
+    rect.height,
+    traffic.snapshot,
+    traffic.filterMode,
+    traffic.nowMs
+  );
+
+  let bestAc: ProjectedAircraft | null = null;
+  let bestAcDist = Infinity;
+  // Iterate from highest draw priority (low-alt, closest to 50R) downward
+  for (let i = projected.length - 1; i >= 0; i--) {
+    const p = projected[i];
+    const dist = Math.hypot(cursorX - p.x, cursorY - p.y);
+    if (dist <= acHitRadius && dist < bestAcDist) {
+      bestAcDist = dist;
+      bestAc = p;
+    }
+  }
+
+  if (bestAc && (!stationHit || bestAcDist <= Math.hypot(cursorX - stationHit.boxX, cursorY - stationHit.boxY))) {
+    return {
+      kind: 'aircraft',
+      ac: bestAc.ac,
+      boxX: bestAc.x,
+      boxY: bestAc.y,
+      rect,
+    };
+  }
+
+  return stationHit ? { kind: 'station', ...stationHit } : null;
 }

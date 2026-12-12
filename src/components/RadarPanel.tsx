@@ -1,29 +1,41 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AWC_URL, FIELD_LAT, FIELD_LON } from '~/config/station';
+import { ADSB_STALE_MS, AWC_URL, FIELD_LAT, FIELD_LON } from '~/config/station';
+import { useTraffic } from '~/hooks/useTraffic';
 import {
   chooseTileZoom,
   clampRadarCenter,
   clampRadarZoom,
   computeDefaultRadarZoom,
   DEFAULT_RADAR_ZOOM,
-  findHoveredStation,
+  findHoveredTarget,
   getVisibleTileRange,
   panCenterByDelta,
   zoomAroundPoint,
-  type HoveredStationHit,
+  type HoveredRadarHit,
   type VisibleTileRange,
 } from '~/lib/radarMath';
 import { drawRadarScene, esriTileUrl, radarTileUrl } from '~/lib/radarRenderer';
 import { RadarTileCache, tileKey, wrapTileX, type TileRequest } from '~/lib/radarTileCache';
 import { fresh, localTime, tzAbbr } from '~/lib/time';
+import {
+  filterTrafficAircraft,
+  formatAircraftAltitudeFull,
+  formatVerticalRate,
+} from '~/lib/traffic';
+import type { TrafficAircraft, TrafficFilterMode, TrafficSnapshot } from '~/types/traffic';
 import type { WeatherCache } from '~/types/weather';
 
+const AUTO_RESUME_TIMEOUT_MS = 60 * 1000;
 const IDLE_RESET_TIMEOUT_MS = 5 * 60 * 1000;
 const RADAR_STALE_MS = 5_400_000;
+const RADAR_TRAFFIC_CYCLE_MS = 30_000;
+const TRAFFIC_PREFETCH_MS = 6_000;
 const ZOOM_TWEEN_MS = 180;
 const HOME_TWEEN_MS = 240;
 const INERTIA_TAU_MS = 140;
 const INERTIA_MIN_SPEED = 0.03;
+
+type MapLayerMode = 'radar' | 'traffic';
 
 interface RadarFrameSpec {
   key: string;
@@ -70,6 +82,8 @@ type CameraAnim =
 interface RadarPanelProps {
   data: WeatherCache;
   nowMs: number;
+  mock?: string;
+  sleepActive: boolean;
   expanded: boolean;
   onToggleExpand: () => void;
   onCollapse: () => void;
@@ -98,11 +112,38 @@ function saveZoomStorage(z: number): void {
   }
 }
 
-export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }: RadarPanelProps) {
+function saveTrafficFilter(filter: TrafficFilterMode): void {
+  try {
+    localStorage.setItem('radarTrafficFilter', filter);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export function RadarPanel({
+  data,
+  nowMs,
+  mock,
+  sleepActive,
+  expanded,
+  onToggleExpand,
+  onCollapse,
+}: RadarPanelProps) {
   const [awcMode, setAwcMode] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [activeLayer, setActiveLayer] = useState<MapLayerMode>('radar');
+  const [autoCycle, setAutoCycle] = useState(true);
+  const [prefetchTraffic, setPrefetchTraffic] = useState(false);
+  const [phaseCountdownSec, setPhaseCountdownSec] = useState(RADAR_TRAFFIC_CYCLE_MS / 1000);
+  const [trafficFilter, setTrafficFilter] = useState<TrafficFilterMode>('low');
   const [stampText, setStampText] = useState('Loading radar…');
-  const [hoveredHit, setHoveredHit] = useState<HoveredStationHit | null>(null);
+  const [hoveredHit, setHoveredHit] = useState<HoveredRadarHit | null>(null);
+
+  const traffic = useTraffic({
+    enabled: true,
+    paused: awcMode || sleepActive || (activeLayer !== 'traffic' && !prefetchTraffic),
+    mock,
+  });
 
   const boxRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -113,6 +154,20 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
 
   const nowMsRef = useRef(nowMs);
   nowMsRef.current = nowMs;
+
+  const trafficRef = useRef<TrafficSnapshot | null>(traffic);
+  trafficRef.current = traffic;
+
+  const activeLayerRef = useRef<MapLayerMode>(activeLayer);
+  activeLayerRef.current = activeLayer;
+
+  const autoCycleRef = useRef(autoCycle);
+  autoCycleRef.current = autoCycle;
+
+  const trafficFilterRef = useRef<TrafficFilterMode>(trafficFilter);
+  trafficFilterRef.current = trafficFilter;
+
+  const phaseStartMsRef = useRef<number>(Date.now());
 
   const awcModeRef = useRef(awcMode);
   awcModeRef.current = awcMode;
@@ -182,18 +237,34 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
     setHoveredHit((prev) => (prev === null ? prev : null));
   }, []);
 
-  const updateHoveredHit = useCallback((hit: HoveredStationHit | null) => {
+  const updateHoveredHit = useCallback((hit: HoveredRadarHit | null) => {
     setHoveredHit((prev) => {
       if (prev === null && hit === null) return prev;
       if (
         prev &&
         hit &&
-        prev.s.id === hit.s.id &&
-        prev.s.m?.obsTime === hit.s.m?.obsTime &&
+        prev.kind === hit.kind &&
         Math.abs(prev.boxX - hit.boxX) < 0.5 &&
         Math.abs(prev.boxY - hit.boxY) < 0.5
       ) {
-        return prev;
+        if (
+          prev.kind === 'station' &&
+          hit.kind === 'station' &&
+          prev.s.id === hit.s.id &&
+          prev.s.m?.obsTime === hit.s.m?.obsTime
+        ) {
+          return prev;
+        }
+        if (
+          prev.kind === 'aircraft' &&
+          hit.kind === 'aircraft' &&
+          prev.ac.hex === hit.ac.hex &&
+          prev.ac.altFt === hit.ac.altFt &&
+          prev.ac.gsKt === hit.ac.gsKt &&
+          prev.ac.trackDeg === hit.ac.trackDeg
+        ) {
+          return prev;
+        }
       }
       return hit;
     });
@@ -217,6 +288,31 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
 
   const updateStamp = useCallback(() => {
     if (awcModeRef.current) return;
+
+    if (activeLayerRef.current === 'traffic') {
+      const t = trafficRef.current;
+      if (t?.error && !t.aircraft.length) {
+        setStampText('ADS-B traffic unavailable • retrying');
+        return;
+      }
+      const now = Date.now();
+      if (!t || t.fetchedMs <= 0 || now - t.fetchedMs > ADSB_STALE_MS) {
+        setStampText('Loading ADS-B traffic…');
+        return;
+      }
+      const count = filterTrafficAircraft(
+        t.aircraft,
+        trafficFilterRef.current,
+        cameraRef.current.zoom
+      ).length;
+      const scope = trafficFilterRef.current === 'low' ? "≤ 12,000'" : 'all alt';
+      const fetchedDate = new Date(t.fetchedMs);
+      setStampText(
+        `Live ADS-B traffic • ${count} shown (${scope}) • ${localTime(fetchedDate)} ${tzAbbr(fetchedDate)}`
+      );
+      return;
+    }
+
     const frames = radarFramesRef.current;
     const { frame } = getActiveFrame();
     if (!radarValidRef.current || !frame || !frames.length) {
@@ -365,9 +461,10 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const showRadar = activeLayerRef.current === 'radar';
     const { frame } = getActiveFrame();
     const activeRadarLayer =
-      radarValidRef.current && frame && Date.now() - frame.t.getTime() <= RADAR_STALE_MS
+      showRadar && radarValidRef.current && frame && Date.now() - frame.t.getTime() <= RADAR_STALE_MS
         ? frame.layer
         : null;
 
@@ -384,6 +481,10 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
       activeRadarLayer,
       data: dataRef.current,
       nowMs: nowMsRef.current,
+      traffic: trafficRef.current,
+      trafficEnabled: !showRadar,
+      trafficFilter: trafficFilterRef.current,
+      trafficNowMs: Date.now(),
     });
   }, [getActiveFrame]);
 
@@ -568,6 +669,17 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
     });
   }, [markActivity, startCameraAnim]);
 
+  // Hydrate saved traffic altitude filter client-side after mount
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('radarTrafficFilter') === 'all') {
+        setTrafficFilter('all');
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
   // Initialize tile cache, saved zoom, and ResizeObserver
   useEffect(() => {
     try {
@@ -647,24 +759,95 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
     };
   }, [drawNow, scheduleDraw, stopCameraAnim, syncTiles, updateStamp]);
 
-  // Sync tiles & draw immediately when radar timestamp, METAR batch, mode, or expand state changes
+  // Reset radar frame index when radar timestamp or AWC mode changes
   useEffect(() => {
     if (awcMode) {
       lastSyncSigRef.current = null;
       return;
     }
     frameIndexRef.current = 0;
+  }, [awcMode, radarIsValid, radarStamp]);
+
+  // Sync tiles & draw immediately when radar, traffic, active layer, or expand state changes
+  useEffect(() => {
+    if (awcMode) return;
     updateStamp();
     syncTiles(false);
     scheduleDraw();
-  }, [awcMode, radarIsValid, radarStamp, metarFetched, expanded, paused, scheduleDraw, syncTiles, updateStamp]);
+  }, [
+    awcMode,
+    radarIsValid,
+    radarStamp,
+    metarFetched,
+    activeLayer,
+    traffic,
+    trafficFilter,
+    expanded,
+    paused,
+    scheduleDraw,
+    syncTiles,
+    updateStamp,
+  ]);
+
+  // Clear aircraft tooltip when switching back to radar layer
+  useEffect(() => {
+    if (activeLayer !== 'traffic') {
+      setHoveredHit((prev) => (prev?.kind === 'aircraft' ? null : prev));
+    }
+  }, [activeLayer]);
+
+  // Reset phase timer when waking from sleep or leaving AWC mode
+  useEffect(() => {
+    if (!awcMode && !sleepActive) {
+      phaseStartMsRef.current = Date.now();
+      setPhaseCountdownSec(RADAR_TRAFFIC_CYCLE_MS / 1000);
+      setPrefetchTraffic(false);
+    }
+  }, [awcMode, sleepActive]);
+
+  // Alternate 30s radar / 30s traffic cycle
+  useEffect(() => {
+    if (!autoCycle || awcMode || sleepActive) {
+      setPrefetchTraffic(false);
+      return;
+    }
+
+    const tick = () => {
+      const now = Date.now();
+      const elapsed = now - phaseStartMsRef.current;
+      if (elapsed >= RADAR_TRAFFIC_CYCLE_MS) {
+        if (pointersRef.current.size === 0) {
+          phaseStartMsRef.current = now;
+          setPrefetchTraffic(false);
+          setPhaseCountdownSec(RADAR_TRAFFIC_CYCLE_MS / 1000);
+          setActiveLayer((prev) => (prev === 'radar' ? 'traffic' : 'radar'));
+        }
+        return;
+      }
+
+      const remainingMs = RADAR_TRAFFIC_CYCLE_MS - elapsed;
+      setPhaseCountdownSec(Math.max(1, Math.ceil(remainingMs / 1000)));
+      setPrefetchTraffic(
+        activeLayerRef.current === 'radar' && remainingMs <= TRAFFIC_PREFETCH_MS
+      );
+    };
+
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [autoCycle, awcMode, sleepActive]);
 
   // 700 ms animation loop
   useEffect(() => {
     const id = setInterval(() => {
       if (awcModeRef.current) return;
       const frames = radarFramesRef.current;
-      if (!pausedRef.current && pointersRef.current.size === 0 && frames.length > 0) {
+      if (
+        activeLayerRef.current === 'radar' &&
+        !pausedRef.current &&
+        pointersRef.current.size === 0 &&
+        frames.length > 0
+      ) {
         frameIndexRef.current = (frameIndexRef.current + 1) % frames.length;
       }
       updateStamp();
@@ -737,11 +920,41 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
     window.addEventListener('blur', onBlur);
 
     const idleTimer = setInterval(() => {
-      if (Date.now() - lastActivityRef.current >= IDLE_RESET_TIMEOUT_MS) {
-        lastActivityRef.current = Date.now();
+      const now = Date.now();
+      const idleMs = now - lastActivityRef.current;
+
+      if (
+        idleMs >= AUTO_RESUME_TIMEOUT_MS &&
+        !awcModeRef.current &&
+        (!autoCycleRef.current || trafficFilterRef.current !== 'low' || pausedRef.current)
+      ) {
+        const wasManualView = !autoCycleRef.current;
+        setAutoCycle(true);
+        setPaused(false);
+        setTrafficFilter('low');
+        saveTrafficFilter('low');
+        if (wasManualView) {
+          setActiveLayer((prev) => (prev === 'radar' ? 'traffic' : 'radar'));
+          phaseStartMsRef.current = now;
+          setPhaseCountdownSec(RADAR_TRAFFIC_CYCLE_MS / 1000);
+          setPrefetchTraffic(false);
+        }
+        updateStamp();
+        scheduleDraw();
+      }
+
+      if (idleMs >= IDLE_RESET_TIMEOUT_MS) {
+        lastActivityRef.current = now;
         stopCameraAnim();
         setAwcMode(false);
         setPaused(false);
+        setAutoCycle(true);
+        setActiveLayer('radar');
+        setPrefetchTraffic(false);
+        phaseStartMsRef.current = now;
+        setPhaseCountdownSec(RADAR_TRAFFIC_CYCLE_MS / 1000);
+        setTrafficFilter('low');
+        saveTrafficFilter('low');
         setHoveredHit(null);
         autoZoomRef.current = true;
         clearZoomStorage();
@@ -785,6 +998,26 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
     tip.style.left = `${Math.round(left)}px`;
     tip.style.top = `${Math.round(Math.max(margin, top))}px`;
   }, [hoveredHit]);
+
+  const findHitAtPoint = (rb: HTMLDivElement, clientX: number, clientY: number): HoveredRadarHit | null => {
+    const cam = cameraRef.current;
+    return findHoveredTarget(
+      rb,
+      clientX,
+      clientY,
+      cam.zoom,
+      cam.lat,
+      cam.lon,
+      dataRef.current,
+      nowMsRef.current,
+      {
+        enabled: activeLayerRef.current === 'traffic',
+        snapshot: trafficRef.current,
+        filterMode: trafficFilterRef.current,
+        nowMs: Date.now(),
+      }
+    );
+  };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const rb = boxRef.current;
@@ -888,17 +1121,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
       return;
     }
 
-    const cam = cameraRef.current;
-    const hit = findHoveredStation(
-      rb,
-      e.clientX,
-      e.clientY,
-      cam.zoom,
-      cam.lat,
-      cam.lon,
-      dataRef.current,
-      nowMsRef.current
-    );
+    const hit = findHitAtPoint(rb, e.clientX, e.clientY);
     rb.style.cursor = hit ? 'pointer' : '';
     updateHoveredHit(hit);
   };
@@ -945,17 +1168,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
           syncTiles();
         }
       } else if (!cancelled && !wasDraggedRef.current) {
-        const cam = cameraRef.current;
-        const hit = findHoveredStation(
-          rb,
-          e.clientX,
-          e.clientY,
-          cam.zoom,
-          cam.lat,
-          cam.lon,
-          dataRef.current,
-          nowMsRef.current
-        );
+        const hit = findHitAtPoint(rb, e.clientX, e.clientY);
         rb.style.cursor = hit ? 'pointer' : '';
         updateHoveredHit(hit);
       }
@@ -1023,9 +1236,22 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
     });
   };
 
+  const isTrafficView = !awcMode && activeLayer === 'traffic';
+
+  const visibleTrafficCount = useMemo(() => {
+    if (!traffic || !traffic.aircraft.length || traffic.fetchedMs <= 0) return 0;
+    if (Date.now() - traffic.fetchedMs > ADSB_STALE_MS) return 0;
+    return filterTrafficAircraft(traffic.aircraft, trafficFilter, cameraRef.current.zoom).length;
+  }, [traffic, trafficFilter]);
+
+  const trafficSourceLabel = traffic?.source || 'adsb.fi';
+  const trafficOffline = Boolean(isTrafficView && traffic?.error && !traffic.aircraft.length);
+  const trafficRetrying = Boolean(isTrafficView && traffic?.error && traffic.aircraft.length > 0);
+  const autoLabel = autoCycle ? `Auto ${String(phaseCountdownSec).padStart(2, '0')}s` : 'Auto';
+
   return (
     <section className="radarpanel">
-      <h2>Regional radar</h2>
+      <h2>{isTrafficView ? 'Regional traffic' : 'Regional radar'}</h2>
       <div className="radartools">
         <button
           type="button"
@@ -1037,21 +1263,31 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
         >
           {awcMode ? 'Local Radar' : 'NOAA Aviation Weather'}
         </button>
-        <a target="_blank" rel="noopener noreferrer" href={AWC_URL}>
-          Open NOAA
+        <a
+          target="_blank"
+          rel="noopener noreferrer"
+          href={AWC_URL}
+          title="Open NOAA Aviation Weather in new window"
+          aria-label="Open NOAA Aviation Weather in new window"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M6.5 3.5H3.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" />
+            <path d="M9.5 2.5h4v4" />
+            <path d="M13.5 2.5 7.5 8.5" />
+          </svg>
         </a>
         {!awcMode && (
-          <>
-            <button type="button" onClick={() => zoomBy(-1)}>
-              −
-            </button>
-            <button type="button" onClick={() => zoomBy(1)}>
-              +
-            </button>
-            <button type="button" onClick={resetHome}>
-              Home
-            </button>
-          </>
+          <button type="button" onClick={resetHome}>
+            Reset
+          </button>
         )}
         <button
           type="button"
@@ -1063,15 +1299,76 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
           {expanded ? 'Back' : 'Expand'}
         </button>
         {!awcMode && (
-          <button
-            type="button"
-            onClick={() => {
-              markActivity();
-              setPaused((p) => !p);
-            }}
-          >
-            {paused ? 'Play' : 'Pause'}
-          </button>
+          <>
+            <button
+              type="button"
+              className={autoCycle ? 'active' : undefined}
+              title="Alternate 30s weather radar and 30s ADS-B traffic"
+              onClick={() => {
+                markActivity();
+                const next = !autoCycle;
+                setAutoCycle(next);
+                if (next) {
+                  phaseStartMsRef.current = Date.now();
+                  setPhaseCountdownSec(RADAR_TRAFFIC_CYCLE_MS / 1000);
+                  setPrefetchTraffic(false);
+                }
+              }}
+            >
+              {autoLabel}
+            </button>
+            <button
+              type="button"
+              className={activeLayer === 'radar' ? 'active' : undefined}
+              title="Show regional weather radar"
+              onClick={() => {
+                markActivity();
+                setAutoCycle(false);
+                setPrefetchTraffic(false);
+                setActiveLayer('radar');
+              }}
+            >
+              Radar
+            </button>
+            <button
+              type="button"
+              className={activeLayer === 'traffic' ? 'active' : undefined}
+              title="Show live ADS-B traffic"
+              onClick={() => {
+                markActivity();
+                setAutoCycle(false);
+                setActiveLayer('traffic');
+              }}
+            >
+              Traffic
+            </button>
+            {activeLayer === 'radar' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  markActivity();
+                  setPaused((p) => !p);
+                }}
+              >
+                {paused ? 'Play' : 'Pause'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                title="Cycle traffic altitude filter (<= 12,000 ft MSL vs all altitudes)"
+                onClick={() => {
+                  markActivity();
+                  setTrafficFilter((prev) => {
+                    const next = prev === 'low' ? 'all' : 'low';
+                    saveTrafficFilter(next);
+                    return next;
+                  });
+                }}
+              >
+                {trafficFilter === 'low' ? "≤ 12k'" : 'All Alt'}
+              </button>
+            )}
+          </>
         )}
       </div>
 
@@ -1091,8 +1388,37 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
       >
         <canvas ref={canvasRef} width={384} height={284} />
         {awcMode && <iframe src={AWC_URL} title="Aviation Weather Center GFA" />}
+        {!awcMode && (
+          <div
+            className="radarzoom"
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerMove={(e) => {
+              e.stopPropagation();
+              clearHoveredHit();
+              if (boxRef.current) boxRef.current.style.cursor = '';
+            }}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            <button type="button" title="Zoom in" aria-label="Zoom in" onClick={() => zoomBy(1)}>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M3.5 8h9" />
+                <path d="M8 3.5v9" />
+              </svg>
+            </button>
+            <button type="button" title="Zoom out" aria-label="Zoom out" onClick={() => zoomBy(-1)}>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M3.5 8h9" />
+              </svg>
+            </button>
+          </div>
+        )}
         <div className="radartip" ref={tipRef} hidden={!hoveredHit || awcMode}>
-          {hoveredHit && <StationTooltipContent hit={hoveredHit} />}
+          {hoveredHit &&
+            (hoveredHit.kind === 'station' ? (
+              <StationTooltipContent hit={hoveredHit} />
+            ) : (
+              <AircraftTooltipContent ac={hoveredHit.ac} source={trafficSourceLabel} />
+            ))}
         </div>
       </div>
 
@@ -1108,13 +1434,58 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
         <span>● Unknown</span>
         <span style={{ color: '#ffffff' }}>━ Wind</span>
         <span style={{ color: '#ff4545' }}>━ Gust</span>
+        {isTrafficView && (
+          <span style={{ color: trafficOffline ? '#ffd18a' : '#5ee3ff' }}>
+            {trafficOffline ? '✈ Traffic offline' : `✈ ${visibleTrafficCount} Traffic`}
+          </span>
+        )}
       </div>
-      <small>{awcMode ? 'NOAA Aviation Weather Center · native map' : 'IEM NEXRAD / Esri • 25/50 NM rings'}</small>
+      <small>
+        {awcMode
+          ? 'NOAA Aviation Weather Center · native map'
+          : isTrafficView
+            ? `${trafficSourceLabel} / Esri • 25/50 NM rings${trafficRetrying ? ' • Traffic retrying' : ''}`
+            : 'IEM NEXRAD / Esri • 25/50 NM rings'}
+      </small>
     </section>
   );
 }
 
-function StationTooltipContent({ hit }: { hit: HoveredStationHit }) {
+function AircraftTooltipContent({ ac, source }: { ac: TrafficAircraft; source: string }) {
+  const gsText = ac.gsKt !== null ? `${Math.round(ac.gsKt)} kt` : '—';
+  const trackText = ac.trackDeg !== null ? `${String(Math.round(ac.trackDeg)).padStart(3, '0')}°` : '—';
+  const vertText = formatVerticalRate(ac.vertRateFpm);
+  const ageSec = Math.round(ac.seenPosSec);
+
+  return (
+    <>
+      <div className="tiphead">
+        <b>{ac.callsign}</b>
+        {ac.registration && ac.registration !== ac.callsign && (
+          <span className="tipmeta">{ac.registration}</span>
+        )}
+        {ac.typeCode && <span className="typebadge">{ac.typeCode}</span>}
+        <span className="tipage">{ageSec <= 1 ? 'live' : `${ageSec}s ago`}</span>
+      </div>
+      <div className="tipaircraft">
+        <div>
+          {formatAircraftAltitudeFull(ac)}
+          {vertText !== '—' ? ` · ${vertText}` : ''}
+        </div>
+        <div>
+          GS {gsText} · Track {trackText}
+          {ac.squawk ? ` · Sqwk ${ac.squawk}` : ''}
+        </div>
+        {ac.description && <div className="tipmeta">{ac.description}</div>}
+        <div className="tipmeta">
+          {source} · {ac.hex.toUpperCase()}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function StationTooltipContent({ hit }: { hit: Extract<HoveredRadarHit, { kind: 'station' }> }) {
   const { s } = hit;
   const m = s.m;
   if (s.id === '50R' && !m) {

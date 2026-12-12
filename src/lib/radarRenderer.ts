@@ -4,13 +4,21 @@ import {
   computeRadarVectorScale,
   drawWindBarb,
   getVisibleTileRange,
+  layoutStationLabels,
   MAX_TILE_ZOOM,
   MIN_TILE_ZOOM,
+  placeLabelBox,
+  projectAircraft,
   projectViewport,
-  stationLabelPos,
+  STATION_VECTOR_SCALE,
+  stationLabelFontPx,
+  type ProjectedAircraft,
+  type ScreenBox,
   type VisibleTileRange,
 } from '~/lib/radarMath';
 import { RadarTileCache, wrapTileX } from '~/lib/radarTileCache';
+import { formatAircraftAltitudeTag, formatAircraftMapLabel } from '~/lib/traffic';
+import type { TrafficFilterMode, TrafficSnapshot } from '~/types/traffic';
 import type { WeatherCache } from '~/types/weather';
 
 export const RADAR_OPACITY = 0.5;
@@ -89,6 +97,121 @@ export function drawTileLayer(
   ctx.restore();
 }
 
+function drawAircraftGlyph(
+  ctx: CanvasRenderingContext2D,
+  p: ProjectedAircraft,
+  scale: number
+): void {
+  const s = (p.ac.onGround ? 0.72 : p.isLowAlt ? 1 : 0.86) * scale;
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  if (!p.ac.onGround && p.ac.trackDeg !== null) {
+    ctx.rotate((p.ac.trackDeg * Math.PI) / 180);
+    ctx.beginPath();
+    ctx.moveTo(0, -7.2 * s);
+    ctx.lineTo(1.3 * s, -2.0 * s);
+    ctx.lineTo(6.4 * s, 1.3 * s);
+    ctx.lineTo(6.4 * s, 2.7 * s);
+    ctx.lineTo(1.2 * s, 1.3 * s);
+    ctx.lineTo(1.0 * s, 4.4 * s);
+    ctx.lineTo(3.1 * s, 6.1 * s);
+    ctx.lineTo(3.1 * s, 7.0 * s);
+    ctx.lineTo(0, 6.0 * s);
+    ctx.lineTo(-3.1 * s, 7.0 * s);
+    ctx.lineTo(-3.1 * s, 6.1 * s);
+    ctx.lineTo(-1.0 * s, 4.4 * s);
+    ctx.lineTo(-1.2 * s, 1.3 * s);
+    ctx.lineTo(-6.4 * s, 2.7 * s);
+    ctx.lineTo(-6.4 * s, 1.3 * s);
+    ctx.lineTo(-1.3 * s, -2.0 * s);
+    ctx.closePath();
+  } else {
+    const r = 3.8 * s;
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.lineTo(r, 0);
+    ctx.lineTo(0, r);
+    ctx.lineTo(-r, 0);
+    ctx.closePath();
+  }
+
+  ctx.strokeStyle = '#081827';
+  ctx.lineWidth = 2.6 * scale;
+  ctx.stroke();
+  ctx.fillStyle = p.color;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawTrafficLayer(
+  ctx: CanvasRenderingContext2D,
+  projected: ProjectedAircraft[],
+  baseOccupied: readonly ScreenBox[],
+  width: number,
+  height: number,
+  zoom: number,
+  scale: number
+): void {
+  if (!projected.length) return;
+
+  for (const p of projected) {
+    drawAircraftGlyph(ctx, p, scale);
+  }
+
+  const occupied: ScreenBox[] = [...baseOccupied];
+  const fontPx = Math.max(9, Math.round(9.5 * scale));
+  const lineH = fontPx * 1.12;
+  const padX = 8.5 * scale;
+
+  ctx.save();
+  ctx.font = `600 ${fontPx}px sans-serif`;
+  ctx.strokeStyle = '#081827';
+  ctx.lineWidth = 2.6 * scale;
+  ctx.lineJoin = 'round';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+
+  for (let i = projected.length - 1; i >= 0; i--) {
+    const p = projected[i];
+    if (p.ac.onGround && zoom < 12) continue;
+
+    const line1 = formatAircraftMapLabel(p.ac);
+    const line2 = formatAircraftAltitudeTag(p.ac);
+    const textW = Math.max(ctx.measureText(line1).width, line2 ? ctx.measureText(line2).width : 0);
+    const boxH = line2 ? lineH * 2 : lineH;
+    const midTopY = p.y - boxH / 2;
+
+    const slots = [
+      { drawX: p.x + padX, topY: midTopY },
+      { drawX: p.x - padX - textW, topY: midTopY },
+      { drawX: p.x - textW / 2, topY: p.y + 8 * scale },
+    ];
+    const candidateBoxes: ScreenBox[] = slots.map((s) => ({
+      x1: s.drawX - 2,
+      y1: s.topY - 1,
+      x2: s.drawX + textW + 2,
+      y2: s.topY + boxH + 1,
+    }));
+
+    const pickedIdx = placeLabelBox(candidateBoxes, occupied, width, height, 4);
+    if (pickedIdx < 0) continue;
+
+    const slot = slots[pickedIdx];
+    ctx.fillStyle = p.isLowAlt ? '#d7f6ff' : '#b2cee6';
+    ctx.strokeText(line1, slot.drawX, slot.topY);
+    ctx.fillText(line1, slot.drawX, slot.topY);
+    if (line2) {
+      ctx.strokeText(line2, slot.drawX, slot.topY + lineH);
+      ctx.fillText(line2, slot.drawX, slot.topY + lineH);
+    }
+  }
+
+  ctx.restore();
+}
+
 export interface DrawRadarSceneParams {
   ctx: CanvasRenderingContext2D;
   cache: RadarTileCache;
@@ -101,6 +224,10 @@ export interface DrawRadarSceneParams {
   activeRadarLayer: string | null;
   data: WeatherCache;
   nowMs: number;
+  traffic?: TrafficSnapshot | null;
+  trafficEnabled?: boolean;
+  trafficFilter?: TrafficFilterMode;
+  trafficNowMs?: number;
 }
 
 export function drawRadarScene({
@@ -115,6 +242,10 @@ export function drawRadarScene({
   activeRadarLayer,
   data,
   nowMs,
+  traffic = null,
+  trafficEnabled = false,
+  trafficFilter = 'low',
+  trafficNowMs = Date.now(),
 }: DrawRadarSceneParams): void {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#172735';
@@ -131,6 +262,7 @@ export function drawRadarScene({
 
   const { world, stations } = projectViewport(zoom, lat, lon, width, height, data, nowMs);
   const vectorScale = computeRadarVectorScale(width, height);
+  const stationScale = vectorScale * STATION_VECTOR_SCALE;
 
   // 1. 25 / 50 NM range rings around 50R
   const home = stations.find((s) => s.id === RADAR_AIRPORTS[0].id);
@@ -153,37 +285,63 @@ export function drawRadarScene({
     ctx.restore();
   }
 
-  // 2. Wind barbs (skip 50R — no on-field METAR)
-  for (const s of stations) {
-    if (s.id !== '50R') drawWindBarb(ctx, s.x, s.y, s.m, vectorScale);
+  ctx.save();
+  const stationFont = `bold ${stationLabelFontPx(stationScale)}px sans-serif`;
+  ctx.font = stationFont;
+  const stationLayout = layoutStationLabels(
+    stations,
+    width,
+    height,
+    stationScale,
+    (text) => ctx.measureText(text).width
+  );
+  ctx.restore();
+
+  // 2. ADS-B traffic layer (drawn below station markers so airports stay legible)
+  if (trafficEnabled && traffic?.aircraft.length) {
+    const projectedAc = projectAircraft(
+      zoom,
+      lat,
+      lon,
+      width,
+      height,
+      traffic,
+      trafficFilter,
+      trafficNowMs
+    );
+    drawTrafficLayer(ctx, projectedAc, stationLayout.occupied, width, height, zoom, vectorScale);
   }
 
-  // 3. Station dots
+  // 3. Wind barbs (skip 50R — no on-field METAR)
+  for (const s of stations) {
+    if (s.id !== '50R') drawWindBarb(ctx, s.x, s.y, s.m, stationScale);
+  }
+
+  // 4. Station dots
   ctx.save();
   ctx.strokeStyle = '#000000';
-  ctx.lineWidth = 2.4 * vectorScale;
+  ctx.lineWidth = 2.4 * stationScale;
   for (const s of stations) {
     ctx.fillStyle = s.color;
     ctx.beginPath();
-    ctx.arc(s.x, s.y, 5.5 * vectorScale, 0, Math.PI * 2);
+    ctx.arc(s.x, s.y, 5.5 * stationScale, 0, Math.PI * 2);
     ctx.stroke();
     ctx.fill();
   }
   ctx.restore();
 
-  // 4. Station labels
+  // 5. Smart non-overlapping station labels
   ctx.save();
-  ctx.font = `bold ${Math.round(11 * vectorScale)}px sans-serif`;
+  ctx.font = stationFont;
   ctx.strokeStyle = '#081827';
-  ctx.lineWidth = 3 * vectorScale;
+  ctx.lineWidth = 3 * stationScale;
   ctx.lineJoin = 'round';
-  for (const s of stations) {
-    const pos = stationLabelPos(s, vectorScale);
-    ctx.textAlign = pos.align;
-    ctx.textBaseline = pos.baseline;
-    ctx.fillStyle = s.color;
-    ctx.strokeText(s.id, pos.x, pos.y);
-    ctx.fillText(s.id, pos.x, pos.y);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  for (const label of stationLayout.labels) {
+    ctx.fillStyle = label.s.color;
+    ctx.strokeText(label.s.id, label.x, label.y);
+    ctx.fillText(label.s.id, label.x, label.y);
   }
   ctx.restore();
 }

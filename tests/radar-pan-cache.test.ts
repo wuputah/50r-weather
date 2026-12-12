@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  boxesOverlap,
   chooseTileZoom,
   computeDefaultRadarZoom,
   DEFAULT_RING_FILL_RATIO,
   getVisibleTileRange,
   latToWorldY,
+  layoutStationLabels,
   lonToWorldX,
   panCenterByDelta,
   projectViewport,
@@ -118,6 +120,67 @@ describe('radar Mercator pan & zoom math', () => {
       expect(ringDiameterPx).toBeCloseTo(Math.min(w, h) * DEFAULT_RING_FILL_RATIO, 2);
       expect(ringDiameterPx).toBeLessThan(Math.min(w, h));
     }
+  });
+
+  it('places airport labels inside bounds without overlaps and prioritizes 50R when crowded', () => {
+    const nowMs = 1_700_000_000_000;
+    const nowSec = nowMs / 1000;
+    const cache: WeatherCache = {
+      metar: {
+        fetched: nowSec,
+        data: [
+          { icaoId: 'KHYI', obsTime: nowSec - 120, fltCat: 'VFR', wdir: 180, wspd: 14 },
+          { icaoId: 'KAUS', obsTime: nowSec - 120, fltCat: 'VFR', wdir: 190, wspd: 18, wgst: 24 },
+          { icaoId: 'KSAT', obsTime: nowSec - 120, fltCat: 'VFR', wdir: 90, wspd: 12 },
+          { icaoId: 'KSSF', obsTime: nowSec - 120, fltCat: 'VFR', wdir: 90, wspd: 10 },
+        ],
+      },
+    };
+
+    const W = 500;
+    const H = 380;
+    const proj = projectViewport(8.5, 29.8503, -97.6724, W, H, cache, nowMs);
+    const layout = layoutStationLabels(proj.stations, W, H, 1);
+
+    expect(layout.byId.has('50R')).toBe(true);
+    for (let i = 0; i < layout.labels.length; i++) {
+      const box = layout.labels[i].box;
+      expect(box.x1).toBeGreaterThanOrEqual(4);
+      expect(box.x2).toBeLessThanOrEqual(W - 4);
+      expect(box.y1).toBeGreaterThanOrEqual(4);
+      expect(box.y2).toBeLessThanOrEqual(H - 4);
+      for (let j = i + 1; j < layout.labels.length; j++) {
+        expect(boxesOverlap(box, layout.labels[j].box)).toBe(false);
+      }
+    }
+
+    // Airport near right edge flips label inward instead of clipping
+    const edgeLayout = layoutStationLabels(
+      [
+        {
+          id: 'KGYB',
+          lat: 30.1693,
+          x: W - 12,
+          y: 120,
+          m: undefined,
+          cat: 'Unknown',
+          color: '#aab5bf',
+        },
+      ],
+      W,
+      H,
+      1
+    );
+    const edgeLabel = edgeLayout.byId.get('KGYB');
+    expect(edgeLabel).toBeDefined();
+    expect(edgeLabel!.box.x2).toBeLessThanOrEqual(W - 4);
+    expect(edgeLabel!.x).toBeLessThan(W - 12);
+
+    // Ultra-wide zoom drops overlapping secondary labels while preserving 50R
+    const crowdedProj = projectViewport(6, 29.8503, -97.6724, 300, 220, cache, nowMs);
+    const crowdedLayout = layoutStationLabels(crowdedProj.stations, 300, 220, 0.85);
+    expect(crowdedLayout.byId.has('50R')).toBe(true);
+    expect(crowdedLayout.labels.length).toBeLessThan(crowdedProj.stations.length);
   });
 });
 

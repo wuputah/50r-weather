@@ -628,11 +628,28 @@ header:hover #controls,
   border: 1px solid #55748a;
   background: #24455e;
   font-size: .78em;
+  font-variant-numeric: tabular-nums;
+}
+
+.radartools button.active {
+  background: #225475;
+  border-color: #5ee3ff;
+  color: #e6fbff;
 }
 
 .radartools a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #3f6b8e;
   font-size: .78em;
-  padding: .15em .55em;
+  padding: .22em .42em;
+}
+
+.radartools a svg {
+  display: block;
+  width: 1em;
+  height: 1em;
 }
 
 #radarbox {
@@ -680,6 +697,48 @@ header:hover #controls,
   display: none;
 }
 
+.radarzoom {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #55748a;
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(16, 40, 61, 0.88);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.radarzoom button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: max(26px, 1.9em);
+  height: max(26px, 1.8em);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #f4f7fa;
+}
+
+.radarzoom button + button {
+  border-top: 1px solid #426074;
+}
+
+.radarzoom button:hover,
+.radarzoom button:focus-visible {
+  background: rgba(49, 86, 117, 0.9);
+}
+
+.radarzoom svg {
+  display: block;
+  width: max(13px, .9em);
+  height: max(13px, .9em);
+}
+
 .radartip {
   position: absolute;
   z-index: 5;
@@ -709,6 +768,23 @@ header:hover #controls,
 .tiphead .flightbadge {
   font-size: .85em;
   padding: .05em .4em;
+}
+
+.typebadge {
+  display: inline-block;
+  padding: .05em .35em;
+  border-radius: 4px;
+  font-weight: 700;
+  font-size: .82em;
+  background: #1d4a68;
+  color: #8eeeff;
+}
+
+.tipaircraft {
+  display: grid;
+  gap: .15em;
+  font-size: .94em;
+  font-variant-numeric: tabular-nums;
 }
 
 .tipage,

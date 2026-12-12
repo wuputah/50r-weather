@@ -10,12 +10,18 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ApiTrafficRouteImport } from './routes/api/traffic'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWeatherRouteImport } from './routes/api/weather'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiTrafficRoute = ApiTrafficRouteImport.update({
+  id: '/api/traffic',
+  path: '/api/traffic',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiVersionRoute = ApiVersionRouteImport.update({
@@ -31,30 +37,34 @@ const ApiWeatherRoute = ApiWeatherRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/api/traffic': typeof ApiTrafficRoute
   '/api/version': typeof ApiVersionRoute
   '/api/weather': typeof ApiWeatherRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/api/traffic': typeof ApiTrafficRoute
   '/api/version': typeof ApiVersionRoute
   '/api/weather': typeof ApiWeatherRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/api/traffic': typeof ApiTrafficRoute
   '/api/version': typeof ApiVersionRoute
   '/api/weather': typeof ApiWeatherRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/api/version' | '/api/weather'
+  fullPaths: '/' | '/api/traffic' | '/api/version' | '/api/weather'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/api/version' | '/api/weather'
-  id: '__root__' | '/' | '/api/version' | '/api/weather'
+  to: '/' | '/api/traffic' | '/api/version' | '/api/weather'
+  id: '__root__' | '/' | '/api/traffic' | '/api/version' | '/api/weather'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ApiTrafficRoute: typeof ApiTrafficRoute
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWeatherRoute: typeof ApiWeatherRoute
 }
@@ -66,6 +76,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/traffic': {
+      id: '/api/traffic'
+      path: '/api/traffic'
+      fullPath: '/api/traffic'
+      preLoaderRoute: typeof ApiTrafficRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/version': {
@@ -87,6 +104,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ApiTrafficRoute: ApiTrafficRoute,
   ApiVersionRoute: ApiVersionRoute,
   ApiWeatherRoute: ApiWeatherRoute,
 }

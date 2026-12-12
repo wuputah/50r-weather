@@ -16,6 +16,14 @@ Append `?mock=ifr`, `?mock=gusty`, or `?mock=storm` to preview deterministic wea
 
 The original Python/vanilla-JS prototype is archived under `legacy/`.
 
+## ADS-B Traffic Overlay (Optional Config)
+
+Live ADS-B traffic within 50 NM of `50R` defaults to **adsb.fi** (`https://opendata.adsb.fi/api/v3/lat/29.8503/lon/-97.6724/dist/50`) proxied via `/api/traffic` while the display is awake and traffic is enabled:
+
+- `ADSB_API_URL`: Override upstream JSON endpoint (supports `adsb.fi` v3, ADSBx v2, or a local `readsb`/`dump1090` `aircraft.json` URL).
+- `ADSB_API_KEY`: Optional `x-api-key` header if switching to a keyed provider.
+- `ADSB_POLL_MS`: Server cache TTL / minimum poll interval in ms (defaults to `8000`, enforced minimum `1500`).
+
 ## Roku TV Automatic Power Schedule (Optional)
 
 The Nitro server plugin can turn a Roku TV off at 10:00 PM CT and back on at 7:00 AM CT over the local network using Roku ECP (port `8060`).

@@ -40,6 +40,12 @@ export const AWC_URL =
 export const APP_VERSION = '2.0';
 export const DEFAULT_PORT = 8780;
 
+export const ADSB_RADIUS_NM = 50;
+export const ADSB_POLL_INTERVAL_MS = 8_000;
+export const ADSB_STALE_MS = 45_000;
+export const ADSB_LOW_ALT_LIMIT_FT = 12_000;
+export const ADSB_DEFAULT_API_URL = `https://opendata.adsb.fi/api/v3/lat/${FIELD_LAT}/lon/${FIELD_LON}/dist/${ADSB_RADIUS_NM}`;
+
 export const ALOFT_PRESSURE_LEVELS = [1000, 975, 950, 925, 900, 850, 800, 750, 700] as const;
 export const ALOFT_DISPLAY_ALTITUDES = [3000, 6000, 8000, 9000, 10000] as const;
 

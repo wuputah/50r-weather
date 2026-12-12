@@ -88,17 +88,42 @@ function DashboardPage() {
     };
   }, [fetchSnapshot, mock]);
 
-  // Toggle body.radarfull and enforce 60s expanded radar auto-revert
+  // Toggle body.radarfull and collapse expanded radar after 60s of inactivity
   useEffect(() => {
     document.body.classList.toggle('radarfull', expanded);
     if (!expanded) return;
 
-    const timer = setTimeout(() => {
-      setExpanded(false);
-    }, RADAR_EXPAND_TIMEOUT_MS);
+    let lastActivityMs = Date.now();
+    const markActivity = () => {
+      lastActivityMs = Date.now();
+    };
+    const onBlur = () => {
+      setTimeout(() => {
+        if (document.activeElement?.tagName === 'IFRAME') {
+          markActivity();
+        }
+      }, 0);
+    };
+
+    document.addEventListener('pointermove', markActivity, { passive: true });
+    document.addEventListener('pointerdown', markActivity, { passive: true });
+    document.addEventListener('wheel', markActivity, { passive: true });
+    document.addEventListener('keydown', markActivity);
+    window.addEventListener('blur', onBlur);
+
+    const timer = setInterval(() => {
+      if (Date.now() - lastActivityMs >= RADAR_EXPAND_TIMEOUT_MS) {
+        setExpanded(false);
+      }
+    }, 1000);
 
     return () => {
-      clearTimeout(timer);
+      clearInterval(timer);
+      document.removeEventListener('pointermove', markActivity);
+      document.removeEventListener('pointerdown', markActivity);
+      document.removeEventListener('wheel', markActivity);
+      document.removeEventListener('keydown', markActivity);
+      window.removeEventListener('blur', onBlur);
       document.body.classList.remove('radarfull');
     };
   }, [expanded]);
@@ -150,6 +175,8 @@ function DashboardPage() {
             <RadarPanel
               data={activeData}
               nowMs={nowMs}
+              mock={mock}
+              sleepActive={burnIn.sleepActive}
               expanded={expanded}
               onToggleExpand={handleToggleExpand}
               onCollapse={handleCollapse}
