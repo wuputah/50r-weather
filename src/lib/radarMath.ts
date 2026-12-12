@@ -4,6 +4,8 @@ import { fresh, num } from '~/lib/time';
 import {
   extrapolateAircraftPosition,
   filterTrafficAircraft,
+  formatAircraftAltitudeTag,
+  formatAircraftMapLabel,
   isLowAltitudeAircraft,
 } from '~/lib/traffic';
 import type { TrafficAircraft, TrafficFilterMode, TrafficSnapshot } from '~/types/traffic';
@@ -562,6 +564,95 @@ export function projectAircraft(
   });
 
   return result;
+}
+
+export interface PlacedTrafficLabel {
+  p: ProjectedAircraft;
+  line1: string;
+  line2: string;
+  x: number;
+  y: number;
+  lineH: number;
+  box: ScreenBox;
+}
+
+export function trafficLabelFontPx(scale: number): number {
+  return Math.max(9, Math.round(9.5 * scale));
+}
+
+export function aircraftIconRadius(p: Pick<ProjectedAircraft, 'ac' | 'isLowAlt'>, scale: number): number {
+  return (p.ac.onGround ? 5 : p.isLowAlt ? 7.5 : 6.5) * scale;
+}
+
+export function layoutTrafficLabels(
+  projected: readonly ProjectedAircraft[],
+  baseOccupied: readonly ScreenBox[],
+  viewportW: number,
+  viewportH: number,
+  zoom: number,
+  scale: number,
+  measureWidth?: (text: string) => number
+): PlacedTrafficLabel[] {
+  if (!projected.length || viewportW <= 0 || viewportH <= 0) return [];
+
+  const occupied: ScreenBox[] = [...baseOccupied];
+  for (const p of projected) {
+    if (p.ac.onGround && zoom < 12) continue;
+    const r = aircraftIconRadius(p, scale);
+    occupied.push({
+      x1: p.x - r,
+      y1: p.y - r,
+      x2: p.x + r,
+      y2: p.y + r,
+    });
+  }
+
+  const fontPx = trafficLabelFontPx(scale);
+  const lineH = fontPx * 1.12;
+  const measure = measureWidth ?? ((text: string) => text.length * fontPx * 0.64);
+  const placed: PlacedTrafficLabel[] = [];
+
+  for (let i = projected.length - 1; i >= 0; i--) {
+    const p = projected[i];
+    if (p.ac.onGround && zoom < 12) continue;
+
+    const line1 = formatAircraftMapLabel(p.ac);
+    const line2 = formatAircraftAltitudeTag(p.ac);
+    const textW = Math.max(measure(line1), line2 ? measure(line2) : 0);
+    const boxH = line2 ? lineH * 2 : lineH;
+    const r = aircraftIconRadius(p, scale);
+    const padX = r + 2.5 * scale;
+    const midTopY = p.y - boxH / 2;
+
+    const slots = [
+      { x: p.x + padX, y: midTopY },
+      { x: p.x - padX - textW, y: midTopY },
+      { x: p.x - textW / 2, y: p.y + r + 2 * scale },
+      { x: p.x - textW / 2, y: p.y - r - boxH - 2 * scale },
+    ];
+    const candidateBoxes: ScreenBox[] = slots.map((s) => ({
+      x1: s.x - 1,
+      y1: s.y - 0.5,
+      x2: s.x + textW + 1,
+      y2: s.y + boxH + 0.5,
+    }));
+
+    const pickedIdx = placeLabelBox(candidateBoxes, occupied, viewportW, viewportH, 4);
+    if (pickedIdx < 0) continue;
+
+    const slot = slots[pickedIdx];
+    placed.push({
+      p,
+      line1,
+      line2,
+      x: slot.x,
+      y: slot.y,
+      lineH,
+      box: candidateBoxes[pickedIdx],
+    });
+  }
+
+  return placed;
 }
 
 export interface ScreenBox {

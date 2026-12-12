@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADSB_DEFAULT_API_URL, ADSB_STALE_MS } from '~/config/station';
-import { projectAircraft } from '~/lib/radarMath';
+import { boxesOverlap, layoutTrafficLabels, projectAircraft } from '~/lib/radarMath';
 import {
   extrapolateAircraftPosition,
   filterTrafficAircraft,
@@ -156,6 +156,57 @@ describe('traffic filtering, extrapolation, and projection', () => {
 
     // Stale snapshots older than ADSB_STALE_MS yield no projected targets
     expect(projectAircraft(9, 29.8503, -97.6724, 800, 600, mockSnap, 'all', nowMs + ADSB_STALE_MS + 1)).toEqual([]);
+  });
+
+  it('prevents traffic labels from overlapping neighboring aircraft icons or each other', () => {
+    const nowMs = 1_700_000_000_000;
+    const snap = {
+      fetchedMs: nowMs,
+      upstreamNowMs: nowMs,
+      source: 'adsb.fi',
+      aircraft: [
+        {
+          hex: 'a1',
+          callsign: 'AAL1',
+          typeCode: 'A21N',
+          lat: 30.35,
+          lon: -97.60,
+          altFt: 7200,
+          onGround: false,
+          gsKt: 240,
+          trackDeg: 180,
+          vertRateFpm: -600,
+          seenPosSec: 0.4,
+        },
+        {
+          hex: 'a2',
+          callsign: 'N42DA',
+          typeCode: 'DA42',
+          lat: 30.34,
+          lon: -97.61,
+          altFt: 2900,
+          onGround: false,
+          gsKt: 140,
+          trackDeg: 90,
+          vertRateFpm: 0,
+          seenPosSec: 0.4,
+        },
+      ],
+    };
+
+    const projected = projectAircraft(9, 29.8503, -97.6724, 600, 480, snap, 'low', nowMs);
+    expect(projected).toHaveLength(2);
+    const placed = layoutTrafficLabels(projected, [], 600, 480, 9, 1);
+    expect(placed).toHaveLength(2);
+    expect(boxesOverlap(placed[0].box, placed[1].box)).toBe(false);
+
+    // Every label must also stay clear of EVERY aircraft icon box
+    for (const label of placed) {
+      for (const p of projected) {
+        const iconBox = { x1: p.x - 7.5, y1: p.y - 7.5, x2: p.x + 7.5, y2: p.y + 7.5 };
+        expect(boxesOverlap(label.box, iconBox)).toBe(false);
+      }
+    }
   });
 });
 

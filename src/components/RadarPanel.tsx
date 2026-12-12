@@ -301,10 +301,10 @@ export function RadarPanel({
         trafficFilterRef.current,
         cameraRef.current.zoom
       ).length;
-      const scope = trafficFilterRef.current === 'low' ? "≤ 12,000'" : 'all alt';
+      const scope = trafficFilterRef.current === 'low' ? "≤ 12k'" : 'all alt';
       const fetchedDate = new Date(t.fetchedMs);
       setStampText(
-        `Live ADS-B traffic • ${count} shown (${scope}) • ${localTime(fetchedDate)} ${tzAbbr(fetchedDate)}`
+        `ADS-B · ${count} shown (${scope}) · ${localTime(fetchedDate)} ${tzAbbr(fetchedDate)}`
       );
       return;
     }
@@ -405,12 +405,7 @@ export function RadarPanel({
         }
       };
 
-      for (const [layer, service] of [
-        ['base', 'World_Dark_Gray_Base'],
-        ['labels', 'World_Dark_Gray_Reference'],
-      ] as const) {
-        pushGrid(layer, range, 0, (x, y) => esriTileUrl(service, tileZ, x, y));
-      }
+      pushGrid('base', range, 0, (x, y) => esriTileUrl('World_Dark_Gray_Base', tileZ, x, y));
 
       if (activeNotStale && activeFrame) {
         pushGrid(activeFrame.layer, range, 1, (x, y) => radarTileUrl(activeFrame.key, tileZ, x, y));
@@ -1225,100 +1220,96 @@ export function RadarPanel({
 
   return (
     <section className="radarpanel">
-      <h2>{isTrafficView ? 'Regional traffic' : 'Regional radar'}</h2>
-      <div className="radartools">
-        <button
-          type="button"
-          onClick={() => {
-            markActivity();
-            setHoveredHit(null);
-            setAwcMode((v) => !v);
-          }}
-        >
-          {awcMode ? 'Local Radar' : 'NOAA Aviation Weather'}
-        </button>
-        <a
-          target="_blank"
-          rel="noopener noreferrer"
-          href={AWC_URL}
-          title="Open NOAA Aviation Weather in new window"
-          aria-label="Open NOAA Aviation Weather in new window"
-        >
-          <svg
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
+      <div className="radarhead">
+        <h2>{isTrafficView ? 'Regional traffic' : 'Regional radar'}</h2>
+        <div className="segctrl">
+          <button
+            type="button"
+            className={awcMode ? 'active' : undefined}
+            title={awcMode ? 'Return to local radar and traffic' : 'Switch to NOAA Aviation Weather map'}
+            onClick={() => {
+              markActivity();
+              setHoveredHit(null);
+              setAwcMode((v) => !v);
+            }}
           >
-            <path d="M6.5 3.5H3.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" />
-            <path d="M9.5 2.5h4v4" />
-            <path d="M13.5 2.5 7.5 8.5" />
-          </svg>
-        </a>
-        {!awcMode && (
-          <button type="button" onClick={resetHome}>
-            Reset
+            {awcMode ? 'Local Radar' : 'NOAA Weather'}
           </button>
-        )}
-        <button
-          type="button"
-          onClick={() => {
-            markActivity();
-            onToggleExpand();
-          }}
-        >
-          {expanded ? 'Back' : 'Expand'}
-        </button>
+          <a
+            target="_blank"
+            rel="noopener noreferrer"
+            href={AWC_URL}
+            title="Open NOAA Aviation Weather in new window"
+            aria-label="Open NOAA Aviation Weather in new window"
+          >
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M6.5 3.5H3.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" />
+              <path d="M9.5 2.5h4v4" />
+              <path d="M13.5 2.5 7.5 8.5" />
+            </svg>
+          </a>
+        </div>
+      </div>
+
+      <div className="radartools">
         {!awcMode && (
           <>
-            <button
-              type="button"
-              className={autoCycle ? 'active' : undefined}
-              title="Alternate 30s weather radar and 30s ADS-B traffic"
-              onClick={() => {
-                markActivity();
-                const next = !autoCycle;
-                setAutoCycle(next);
-                if (next) {
-                  phaseStartMsRef.current = Date.now();
-                  setPhaseCountdownSec(RADAR_TRAFFIC_CYCLE_MS / 1000);
+            <div className="segctrl">
+              <button
+                type="button"
+                className={autoCycle ? 'active' : undefined}
+                title="Alternate 30s weather radar and 30s ADS-B traffic"
+                onClick={() => {
+                  markActivity();
+                  const next = !autoCycle;
+                  setAutoCycle(next);
+                  if (next) {
+                    phaseStartMsRef.current = Date.now();
+                    setPhaseCountdownSec(RADAR_TRAFFIC_CYCLE_MS / 1000);
+                    setPrefetchTraffic(false);
+                  }
+                }}
+              >
+                {autoLabel}
+              </button>
+              <button
+                type="button"
+                className={activeLayer === 'radar' ? 'active' : undefined}
+                title="Show regional weather radar"
+                onClick={() => {
+                  markActivity();
+                  setAutoCycle(false);
                   setPrefetchTraffic(false);
-                }
-              }}
-            >
-              {autoLabel}
-            </button>
-            <button
-              type="button"
-              className={activeLayer === 'radar' ? 'active' : undefined}
-              title="Show regional weather radar"
-              onClick={() => {
-                markActivity();
-                setAutoCycle(false);
-                setPrefetchTraffic(false);
-                setActiveLayer('radar');
-              }}
-            >
-              Radar
-            </button>
-            <button
-              type="button"
-              className={activeLayer === 'traffic' ? 'active' : undefined}
-              title="Show live ADS-B traffic"
-              onClick={() => {
-                markActivity();
-                setAutoCycle(false);
-                setActiveLayer('traffic');
-              }}
-            >
-              Traffic
-            </button>
+                  setActiveLayer('radar');
+                }}
+              >
+                Radar
+              </button>
+              <button
+                type="button"
+                className={activeLayer === 'traffic' ? 'active' : undefined}
+                title="Show live ADS-B traffic"
+                onClick={() => {
+                  markActivity();
+                  setAutoCycle(false);
+                  setActiveLayer('traffic');
+                }}
+              >
+                Traffic
+              </button>
+            </div>
             {activeLayer === 'radar' ? (
               <button
                 type="button"
+                className="toolpill"
                 onClick={() => {
                   markActivity();
                   setPaused((p) => !p);
@@ -1329,6 +1320,7 @@ export function RadarPanel({
             ) : (
               <button
                 type="button"
+                className="toolpill"
                 title="Cycle traffic altitude filter (<= 12,000 ft MSL vs all altitudes)"
                 onClick={() => {
                   markActivity();
@@ -1344,6 +1336,22 @@ export function RadarPanel({
             )}
           </>
         )}
+        <div className="segctrl toolright">
+          {!awcMode && (
+            <button type="button" onClick={resetHome}>
+              Reset
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              markActivity();
+              onToggleExpand();
+            }}
+          >
+            {expanded ? 'Back' : 'Expand'}
+          </button>
+        </div>
       </div>
 
       <div
@@ -1363,28 +1371,33 @@ export function RadarPanel({
         <canvas ref={canvasRef} width={384} height={284} />
         {awcMode && <iframe src={AWC_URL} title="Aviation Weather Center GFA" />}
         {!awcMode && (
-          <div
-            className="radarzoom"
-            onPointerDown={(e) => e.stopPropagation()}
-            onPointerMove={(e) => {
-              e.stopPropagation();
-              clearHoveredHit();
-              if (boxRef.current) boxRef.current.style.cursor = '';
-            }}
-            onDoubleClick={(e) => e.stopPropagation()}
-          >
-            <button type="button" title="Zoom in" aria-label="Zoom in" onClick={() => zoomBy(1)}>
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                <path d="M3.5 8h9" />
-                <path d="M8 3.5v9" />
-              </svg>
-            </button>
-            <button type="button" title="Zoom out" aria-label="Zoom out" onClick={() => zoomBy(-1)}>
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                <path d="M3.5 8h9" />
-              </svg>
-            </button>
-          </div>
+          <>
+            <div id="radarstamp" className="radarhud">
+              {stampText}
+            </div>
+            <div
+              className="radarzoom"
+              onPointerDown={(e) => e.stopPropagation()}
+              onPointerMove={(e) => {
+                e.stopPropagation();
+                clearHoveredHit();
+                if (boxRef.current) boxRef.current.style.cursor = '';
+              }}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              <button type="button" title="Zoom in" aria-label="Zoom in" onClick={() => zoomBy(1)}>
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M3.5 8h9" />
+                  <path d="M8 3.5v9" />
+                </svg>
+              </button>
+              <button type="button" title="Zoom out" aria-label="Zoom out" onClick={() => zoomBy(-1)}>
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M3.5 8h9" />
+                </svg>
+              </button>
+            </div>
+          </>
         )}
         <div className="radartip" ref={tipRef} hidden={!hoveredHit || awcMode}>
           {hoveredHit &&
@@ -1396,31 +1409,31 @@ export function RadarPanel({
         </div>
       </div>
 
-      <div id="radarstamp" style={awcMode ? { display: 'none' } : undefined}>
-        {stampText}
-      </div>
-
-      <div className="legend" style={awcMode ? { display: 'none' } : undefined}>
-        <span style={{ color: '#00c853' }}>● VFR</span>
-        <span style={{ color: '#2979ff' }}>● MVFR</span>
-        <span style={{ color: '#ff4545' }}>● IFR</span>
-        <span style={{ color: '#e040fb' }}>● LIFR</span>
-        <span>● Unknown</span>
-        <span style={{ color: '#ffffff' }}>━ Wind</span>
-        <span style={{ color: '#ff4545' }}>━ Gust</span>
-        {isTrafficView && (
-          <span style={{ color: trafficOffline ? '#ffd18a' : '#5ee3ff' }}>
-            {trafficOffline ? '✈ Traffic offline' : `✈ ${visibleTrafficCount} Traffic`}
-          </span>
+      <div className="radarfoot">
+        {!awcMode && (
+          <div className="legend">
+            <span style={{ color: '#00c853' }}>● VFR</span>
+            <span style={{ color: '#2979ff' }}>● MVFR</span>
+            <span style={{ color: '#ff4545' }}>● IFR</span>
+            <span style={{ color: '#e040fb' }}>● LIFR</span>
+            <span>● Unknown</span>
+            <span style={{ color: '#ffffff' }}>━ Wind</span>
+            <span style={{ color: '#ff4545' }}>━ Gust</span>
+            {isTrafficView && (
+              <span style={{ color: trafficOffline ? '#ffd18a' : '#5ee3ff' }}>
+                {trafficOffline ? '✈ Traffic offline' : `✈ ${visibleTrafficCount} Traffic`}
+              </span>
+            )}
+          </div>
         )}
+        <small>
+          {awcMode
+            ? 'NOAA Aviation Weather Center · native map'
+            : isTrafficView
+              ? `${trafficSourceLabel} · 25/50 NM rings${trafficRetrying ? ' · Retrying' : ''}`
+              : 'IEM NEXRAD · 25/50 NM rings'}
+        </small>
       </div>
-      <small>
-        {awcMode
-          ? 'NOAA Aviation Weather Center · native map'
-          : isTrafficView
-            ? `${trafficSourceLabel} / Esri • 25/50 NM rings${trafficRetrying ? ' • Traffic retrying' : ''}`
-            : 'IEM NEXRAD / Esri • 25/50 NM rings'}
-      </small>
     </section>
   );
 }

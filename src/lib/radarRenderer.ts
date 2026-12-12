@@ -5,19 +5,19 @@ import {
   drawWindBarb,
   getVisibleTileRange,
   layoutStationLabels,
+  layoutTrafficLabels,
   MAX_TILE_ZOOM,
   MIN_TILE_ZOOM,
-  placeLabelBox,
   projectAircraft,
   projectViewport,
   STATION_VECTOR_SCALE,
   stationLabelFontPx,
+  trafficLabelFontPx,
   type ProjectedAircraft,
   type ScreenBox,
   type VisibleTileRange,
 } from '~/lib/radarMath';
 import { RadarTileCache, wrapTileX } from '~/lib/radarTileCache';
-import { formatAircraftAltitudeTag, formatAircraftMapLabel } from '~/lib/traffic';
 import type { TrafficFilterMode, TrafficSnapshot } from '~/types/traffic';
 import type { WeatherCache } from '~/types/weather';
 
@@ -161,51 +161,31 @@ function drawTrafficLayer(
     drawAircraftGlyph(ctx, p, scale);
   }
 
-  const occupied: ScreenBox[] = [...baseOccupied];
-  const fontPx = Math.max(9, Math.round(9.5 * scale));
-  const lineH = fontPx * 1.12;
-  const padX = 8.5 * scale;
-
   ctx.save();
-  ctx.font = `600 ${fontPx}px sans-serif`;
+  ctx.font = `600 ${trafficLabelFontPx(scale)}px sans-serif`;
   ctx.strokeStyle = '#081827';
   ctx.lineWidth = 2.6 * scale;
   ctx.lineJoin = 'round';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
 
-  for (let i = projected.length - 1; i >= 0; i--) {
-    const p = projected[i];
-    if (p.ac.onGround && zoom < 12) continue;
+  const placed = layoutTrafficLabels(
+    projected,
+    baseOccupied,
+    width,
+    height,
+    zoom,
+    scale,
+    (text) => ctx.measureText(text).width
+  );
 
-    const line1 = formatAircraftMapLabel(p.ac);
-    const line2 = formatAircraftAltitudeTag(p.ac);
-    const textW = Math.max(ctx.measureText(line1).width, line2 ? ctx.measureText(line2).width : 0);
-    const boxH = line2 ? lineH * 2 : lineH;
-    const midTopY = p.y - boxH / 2;
-
-    const slots = [
-      { drawX: p.x + padX, topY: midTopY },
-      { drawX: p.x - padX - textW, topY: midTopY },
-      { drawX: p.x - textW / 2, topY: p.y + 8 * scale },
-    ];
-    const candidateBoxes: ScreenBox[] = slots.map((s) => ({
-      x1: s.drawX - 2,
-      y1: s.topY - 1,
-      x2: s.drawX + textW + 2,
-      y2: s.topY + boxH + 1,
-    }));
-
-    const pickedIdx = placeLabelBox(candidateBoxes, occupied, width, height, 4);
-    if (pickedIdx < 0) continue;
-
-    const slot = slots[pickedIdx];
-    ctx.fillStyle = p.isLowAlt ? '#d7f6ff' : '#b2cee6';
-    ctx.strokeText(line1, slot.drawX, slot.topY);
-    ctx.fillText(line1, slot.drawX, slot.topY);
-    if (line2) {
-      ctx.strokeText(line2, slot.drawX, slot.topY + lineH);
-      ctx.fillText(line2, slot.drawX, slot.topY + lineH);
+  for (const item of placed) {
+    ctx.fillStyle = item.p.isLowAlt ? '#d7f6ff' : '#b2cee6';
+    ctx.strokeText(item.line1, item.x, item.y);
+    ctx.fillText(item.line1, item.x, item.y);
+    if (item.line2) {
+      ctx.strokeText(item.line2, item.x, item.y + item.lineH);
+      ctx.fillText(item.line2, item.x, item.y + item.lineH);
     }
   }
 
@@ -258,7 +238,6 @@ export function drawRadarScene({
   if (activeRadarLayer) {
     drawTileLayer(ctx, cache, activeRadarLayer, range, RADAR_OPACITY);
   }
-  drawTileLayer(ctx, cache, 'labels', range, 1);
 
   const { world, stations } = projectViewport(zoom, lat, lon, width, height, data, nowMs);
   const vectorScale = computeRadarVectorScale(width, height);

@@ -614,42 +614,97 @@ header:hover #controls,
   min-height: 0;
 }
 
+.radarhead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5em;
+  margin-bottom: .32em;
+}
+
+.radarhead h2 {
+  margin: 0;
+}
+
 .radartools {
   flex: none;
   display: flex;
   flex-wrap: wrap;
-  gap: .3em;
+  gap: .35em;
   align-items: center;
-  margin-bottom: .3em;
+  margin-bottom: .35em;
 }
 
-.radartools button {
-  padding: .15em .55em;
-  border: 1px solid #55748a;
-  background: #24455e;
-  font-size: .78em;
-  font-variant-numeric: tabular-nums;
+.segctrl {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid #486982;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #142c41;
 }
 
-.radartools button.active {
-  background: #225475;
-  border-color: #5ee3ff;
-  color: #e6fbff;
-}
-
-.radartools a {
+.segctrl button,
+.segctrl a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid #3f6b8e;
-  font-size: .78em;
-  padding: .22em .42em;
+  padding: .2em .6em;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #cfe0ee;
+  font-size: .76em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
 }
 
-.radartools a svg {
+.segctrl button + button,
+.segctrl button + a,
+.segctrl a + button {
+  border-left: 1px solid #35556e;
+}
+
+.segctrl button:hover,
+.segctrl button:focus-visible,
+.segctrl a:hover,
+.segctrl a:focus-visible {
+  background: #21425d;
+  color: #ffffff;
+}
+
+.segctrl button.active {
+  background: #225475;
+  color: #e6fbff;
+  box-shadow: inset 0 -2px 0 #5ee3ff;
+}
+
+.segctrl a svg {
   display: block;
-  width: 1em;
-  height: 1em;
+  width: 1.05em;
+  height: 1.05em;
+}
+
+.toolpill {
+  padding: .2em .6em;
+  border: 1px solid #486982;
+  border-radius: 6px;
+  background: #1a374e;
+  color: #dceaf5;
+  font-size: .76em;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.toolpill:hover,
+.toolpill:focus-visible {
+  background: #264a66;
+  color: #ffffff;
+}
+
+.toolright {
+  margin-left: auto;
 }
 
 #radarbox {
@@ -801,15 +856,46 @@ header:hover #controls,
   color: #f4f7fa;
 }
 
-#radarstamp {
-  font-size: .75em;
-  margin-top: .3em;
+.radarhud {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 4;
+  pointer-events: none;
+  max-width: calc(100% - 56px);
+  padding: .24em .55em;
+  border: 1px solid rgba(85, 116, 138, 0.75);
+  border-radius: 6px;
+  background: rgba(11, 29, 46, 0.84);
+  color: #dceaf5;
+  font-size: max(10px, .72em);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.radarfoot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .25em .75em;
+  margin-top: .32em;
+}
+
+.radarfoot small {
+  font-size: .72em;
+  margin-left: auto;
+  white-space: nowrap;
 }
 
 .legend {
-  font-size: .76em;
+  font-size: .73em;
   display: flex;
-  gap: .6em;
+  gap: .55em;
   flex-wrap: wrap;
 }
 
