@@ -28,7 +28,9 @@ New-NetFirewallRule -DisplayName "LFC-TV (TCP 8780)" -Direction Inbound -Protoco
 ```
 
 ### D. Keep Ubuntu WSL Running Automatically
-WSL2 shuts down ~8 seconds after the last terminal closes unless a background process stays open. Because WSL distributions are **per-user**, run this task under your normal Windows user account (with Windows configured to sign in automatically, or store credentials on the task):
+WSL2 shuts down ~8 seconds after the last terminal closes unless a background process stays open. Register a Windows Task Scheduler task so Ubuntu stays running in the background whenever you sign in.
+
+Paste these commands into **PowerShell** while signed in as your normal Windows user account (the same account you installed Ubuntu under):
 
 ```powershell
 $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-WindowStyle Hidden -NoProfile -Command `"wsl.exe -d Ubuntu -- sleep infinity`""
@@ -37,7 +39,13 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 Register-ScheduledTask -TaskName "WSL-KeepAlive" -Action $action -Trigger $trigger -Settings $settings -Force
 ```
 
-*(Note: Do **not** run `WSL-KeepAlive` as `NT AUTHORITY\SYSTEM`, because `SYSTEM` cannot see per-user WSL distributions.)*
+That registers the task to start automatically on every Windows login. After you run `wsl --shutdown` in Step 2A below, start the task immediately without rebooting by running:
+
+```powershell
+Start-ScheduledTask -TaskName "WSL-KeepAlive"
+```
+
+*(You can verify it's running anytime with `Get-ScheduledTask -TaskName "WSL-KeepAlive"`. Do **not** configure this task to run as `NT AUTHORITY\SYSTEM`, because WSL distributions are per-user and `SYSTEM` cannot see your Ubuntu install.)*
 
 ---
 
