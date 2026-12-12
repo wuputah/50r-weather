@@ -25,7 +25,6 @@ import {
 import type { TrafficAircraft, TrafficFilterMode, TrafficSnapshot } from '~/types/traffic';
 import type { WeatherCache } from '~/types/weather';
 
-const AUTO_RESUME_TIMEOUT_MS = 60 * 1000;
 const IDLE_RESET_TIMEOUT_MS = 5 * 60 * 1000;
 const RADAR_STALE_MS = 5_400_000;
 const RADAR_TRAFFIC_CYCLE_MS = 30_000;
@@ -160,9 +159,6 @@ export function RadarPanel({
 
   const activeLayerRef = useRef<MapLayerMode>(activeLayer);
   activeLayerRef.current = activeLayer;
-
-  const autoCycleRef = useRef(autoCycle);
-  autoCycleRef.current = autoCycle;
 
   const trafficFilterRef = useRef<TrafficFilterMode>(trafficFilter);
   trafficFilterRef.current = trafficFilter;
@@ -921,29 +917,7 @@ export function RadarPanel({
 
     const idleTimer = setInterval(() => {
       const now = Date.now();
-      const idleMs = now - lastActivityRef.current;
-
-      if (
-        idleMs >= AUTO_RESUME_TIMEOUT_MS &&
-        !awcModeRef.current &&
-        (!autoCycleRef.current || trafficFilterRef.current !== 'low' || pausedRef.current)
-      ) {
-        const wasManualView = !autoCycleRef.current;
-        setAutoCycle(true);
-        setPaused(false);
-        setTrafficFilter('low');
-        saveTrafficFilter('low');
-        if (wasManualView) {
-          setActiveLayer((prev) => (prev === 'radar' ? 'traffic' : 'radar'));
-          phaseStartMsRef.current = now;
-          setPhaseCountdownSec(RADAR_TRAFFIC_CYCLE_MS / 1000);
-          setPrefetchTraffic(false);
-        }
-        updateStamp();
-        scheduleDraw();
-      }
-
-      if (idleMs >= IDLE_RESET_TIMEOUT_MS) {
+      if (now - lastActivityRef.current >= IDLE_RESET_TIMEOUT_MS) {
         lastActivityRef.current = now;
         stopCameraAnim();
         setAwcMode(false);

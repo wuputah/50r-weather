@@ -16,7 +16,7 @@ import { getMockWeather } from '~/lib/mock';
 import { getWeatherSnapshot } from '~/server/weather.functions';
 import type { WeatherCache } from '~/types/weather';
 
-const RADAR_EXPAND_TIMEOUT_MS = 60 * 1000;
+const RADAR_EXPAND_TIMEOUT_MS = 5 * 60 * 1000;
 const WEATHER_POLL_INTERVAL_MS = 30 * 1000;
 
 export const Route = createFileRoute('/')({
@@ -88,7 +88,7 @@ function DashboardPage() {
     };
   }, [fetchSnapshot, mock]);
 
-  // Toggle body.radarfull and collapse expanded radar after 60s of inactivity
+  // Toggle body.radarfull and collapse expanded radar after 5 minutes of inactivity
   useEffect(() => {
     document.body.classList.toggle('radarfull', expanded);
     if (!expanded) return;
