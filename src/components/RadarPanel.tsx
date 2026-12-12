@@ -249,7 +249,7 @@ export function RadarPanel({ data, nowMs, expanded, onToggleExpand, onCollapse }
 
     const latest = frames[frames.length - 1].t;
     setStampText(
-      `${localTime(frame.t)} ${tzAbbr(frame.t)} • frame | latest ${localTime(latest)} ${tzAbbr(latest)} • Dark map`
+      `${localTime(frame.t)} ${tzAbbr(frame.t)} • frame | latest ${localTime(latest)} ${tzAbbr(latest)}`
     );
   }, [getActiveFrame]);
 
