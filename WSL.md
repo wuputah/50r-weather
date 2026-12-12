@@ -18,14 +18,25 @@ Create or edit `%UserProfile%\.wslconfig` so LAN devices (like the MacBook Pro) 
 ```ini
 [wsl2]
 networkingMode=mirrored
+
+[experimental]
+hostAddressLoopback=true
 ```
 
 > **Windows 10 note:** `networkingMode=mirrored` is Windows 11 22H2+ only. On Windows 10, omit it and forward port `8780` from Windows to the WSL2 IP with `netsh interface portproxy`.
 
-### C. Allow Port 8780 Through Windows Firewall
+### C. Allow Port 8780 Through Both Firewalls
+With WSL2 mirrored networking on Windows 11, inbound LAN traffic passes through **two** firewalls—the Windows Defender Firewall and the Hyper-V Firewall for WSL (which blocks inbound traffic by default):
+
 ```powershell
+# 1. Windows Defender Firewall (requires your LAN/Wi-Fi profile to be Private, not Public)
 New-NetFirewallRule -DisplayName "LFC-TV (TCP 8780)" -Direction Inbound -Protocol TCP -LocalPort 8780 -Action Allow -Profile Private
+
+# 2. Windows 11 Hyper-V Firewall for WSL
+New-NetFirewallHyperVRule -Name "LFC-TV-WSL" -DisplayName "LFC-TV WSL (TCP 8780)" -Direction Inbound -VMCreatorId "{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}" -Protocol TCP -LocalPorts 8780
 ```
+
+*(If `Get-NetConnectionProfile` shows your network as `Public`, switch it to `Private` in Windows Settings → Network & internet → Properties, or `Set-NetConnectionProfile -InterfaceIndex <idx> -NetworkCategory Private`.)*
 
 ### D. Keep Ubuntu WSL Running Automatically
 WSL2 shuts down ~8 seconds after the last terminal closes unless a background process stays open. Register a Windows Task Scheduler task so Ubuntu stays running in the background whenever you sign in.
@@ -135,10 +146,11 @@ docker compose up -d --force-recreate
 
 ## 6. Running a Second App Alongside LFC TV
 
-Keep your second app in its own directory inside Ubuntu (e.g., `~/second-app`) with its own `compose.yaml` on a different port (for example `8080:8080`), set `restart: unless-stopped`, and open that port in Windows Firewall:
+Keep your second app in its own directory inside Ubuntu (e.g., `~/second-app`) with its own `compose.yaml` on a different port (for example `8080:8080`), set `restart: unless-stopped`, and open that port in both firewalls:
 
 ```powershell
 New-NetFirewallRule -DisplayName "Second-App (TCP 8080)" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private
+New-NetFirewallHyperVRule -Name "Second-App-WSL" -DisplayName "Second-App WSL (TCP 8080)" -Direction Inbound -VMCreatorId "{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}" -Protocol TCP -LocalPorts 8080
 ```
 
 Docker + `systemd` inside Ubuntu WSL will bring both stacks back up automatically whenever the Windows PC restarts.
