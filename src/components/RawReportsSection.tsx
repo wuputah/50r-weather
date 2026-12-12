@@ -9,12 +9,20 @@ interface RawReportsSectionProps {
   nowMs: number;
 }
 
-function ReportPre({ text, fallback }: { text: string; fallback: string }) {
-  if (!text) return <pre>{fallback}</pre>;
+export function FormattedReport({
+  text,
+  fallback,
+  className,
+}: {
+  text: string;
+  fallback: string;
+  className?: string;
+}) {
+  if (!text) return <pre className={className}>{fallback}</pre>;
 
   const lines = parseReportLines(text);
   return (
-    <pre>
+    <pre className={className}>
       {lines.map((segments, lineIdx) => (
         <Fragment key={lineIdx}>
           {lineIdx > 0 ? '\n' : null}
@@ -50,11 +58,11 @@ export function RawReportsSection({ metar, data, nowMs }: RawReportsSectionProps
       <div className="report-wells">
         <div className="report-well">
           <span className="report-tag">METAR</span>
-          <ReportPre text={metarRaw} fallback="METAR unavailable" />
+          <FormattedReport text={metarRaw} fallback="METAR unavailable" />
         </div>
         <div className="report-well">
           <span className="report-tag">TAF</span>
-          <ReportPre text={taf} fallback={tafFallback} />
+          <FormattedReport text={taf} fallback={tafFallback} />
         </div>
       </div>
     </section>

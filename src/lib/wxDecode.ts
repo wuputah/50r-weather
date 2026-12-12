@@ -32,12 +32,23 @@ const WX_PHENOM: Record<string, string> = {
   DS: 'duststorm',
 };
 
-export function decodeWxToken(token: string): string {
-  let rest = token.trim().toUpperCase();
-  if (!rest || rest === 'NSW') return '';
-  if (rest === '+FC') return 'tornado / waterspout';
+export interface ParsedWxToken {
+  intensity: '' | 'light' | 'heavy';
+  vicinity: boolean;
+  hasTS: boolean;
+  hasSH: boolean;
+  descriptors: string[];
+  phenoms: string[];
+}
 
-  let intensity = '';
+const SERIOUS_WX_PHENOMS = new Set(['FC', 'FU', 'VA', 'GR', 'GS', 'SQ', 'SS', 'DS', 'PO', 'PL']);
+const SERIOUS_BLOWING_PHENOMS = new Set(['DU', 'SA', 'SN']);
+
+export function parseWxToken(token: string): ParsedWxToken | null {
+  let rest = token.trim().toUpperCase();
+  if (!rest || rest === 'NSW') return null;
+
+  let intensity: ParsedWxToken['intensity'] = '';
   let vicinity = false;
   if (rest.startsWith('VC')) {
     vicinity = true;
@@ -57,7 +68,7 @@ export function decodeWxToken(token: string): string {
     const code = rest.slice(0, 2);
     if (code === 'TS') hasTS = true;
     else if (code === 'SH') hasSH = true;
-    else if (WX_DESC[code]) descriptors.push(WX_DESC[code]);
+    else if (WX_DESC[code]) descriptors.push(code);
     else break;
     rest = rest.slice(2);
   }
@@ -65,11 +76,40 @@ export function decodeWxToken(token: string): string {
   const phenoms: string[] = [];
   while (rest.length >= 2) {
     const code = rest.slice(0, 2);
-    if (!WX_PHENOM[code]) return token;
-    phenoms.push(WX_PHENOM[code]);
+    if (!WX_PHENOM[code]) return null;
+    phenoms.push(code);
     rest = rest.slice(2);
   }
-  if (rest.length) return token;
+  if (rest.length || (!phenoms.length && !hasTS && !(vicinity && hasSH))) {
+    return null;
+  }
+
+  return { intensity, vicinity, hasTS, hasSH, descriptors, phenoms };
+}
+
+export function isSeriousWxToken(token: string): boolean {
+  const parsed = parseWxToken(token);
+  if (!parsed) return false;
+  if (parsed.hasTS || parsed.intensity === 'heavy') return true;
+  if (parsed.descriptors.includes('FZ')) return true;
+  if (parsed.phenoms.some((p) => SERIOUS_WX_PHENOMS.has(p))) return true;
+  if (parsed.descriptors.includes('BL') && parsed.phenoms.some((p) => SERIOUS_BLOWING_PHENOMS.has(p))) {
+    return true;
+  }
+  return false;
+}
+
+export function decodeWxToken(token: string): string {
+  const upper = token.trim().toUpperCase();
+  if (!upper || upper === 'NSW') return '';
+  if (upper === '+FC') return 'tornado / waterspout';
+
+  const parsed = parseWxToken(upper);
+  if (!parsed) return token;
+
+  const { intensity, vicinity, hasTS, hasSH } = parsed;
+  const descriptors = parsed.descriptors.map((c) => WX_DESC[c]);
+  const phenoms = parsed.phenoms.map((c) => WX_PHENOM[c]);
 
   const precip = phenoms.join(' and ');
   const parts: string[] = [];

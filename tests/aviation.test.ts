@@ -23,7 +23,7 @@ import {
 import { getMockWeather } from '~/lib/mock';
 import { getSolarCountdown, getSolarTimes } from '~/lib/solar';
 import { formatHeaderClockParts } from '~/lib/time';
-import { decodeWeather, decodeWxToken } from '~/lib/wxDecode';
+import { decodeWeather, decodeWxToken, isSeriousWxToken } from '~/lib/wxDecode';
 import type { MetarObservation, WeatherCache } from '~/types/weather';
 
 describe('parseClouds & flightCat', () => {
@@ -399,6 +399,7 @@ describe('parseReportLines', () => {
     ]);
     expect(tagged(4)).toEqual([
       ['M1/4SM', 'lifr'],
+      ['+FZFG', 'wx-alert'],
       ['VV003', 'lifr'],
     ]);
     expect(tagged(5)).toEqual([['3SM SKC', 'mvfr']]);
@@ -431,7 +432,10 @@ describe('parseReportLines', () => {
     expect(tagged(3)).toEqual([['6SM BKN010', 'mvfr']]);
     expect(tagged(4)).toEqual([['2SM BKN030', 'ifr']]);
     expect(tagged(5)).toEqual([['CAVOK', 'vfr']]);
-    expect(tagged(6)).toEqual([['2SM', 'ifr']]);
+    expect(tagged(6)).toEqual([
+      ['2SM', 'ifr'],
+      ['+TSRA', 'wx-alert'],
+    ]);
     expect(tagged(7)).toEqual([['BKN008CB', 'ifr']]);
   });
 
@@ -445,6 +449,7 @@ describe('parseReportLines', () => {
     expect(metarLines).toHaveLength(1);
     expect(metarLines[0].filter((s) => s.className)).toEqual([
       { text: '1 1/2SM', className: 'ifr' },
+      { text: '+TSRA BR', className: 'wx-alert' },
       { text: 'BKN009 OVC018CB', className: 'ifr' },
     ]);
 
@@ -476,14 +481,59 @@ describe('parseReportLines', () => {
     expect(stormLines).toHaveLength(3);
     expect(stormLines[0].filter((s) => s.className)).toEqual([
       { text: '3SM', className: 'mvfr' },
+      { text: 'TSRA BR', className: 'wx-alert' },
       { text: 'BKN012CB OVC025', className: 'mvfr' },
     ]);
     expect(stormLines[1].filter((s) => s.className)).toEqual([
       { text: '1SM', className: 'ifr' },
+      { text: '+TSRA', className: 'wx-alert' },
       { text: 'BKN008CB', className: 'ifr' },
     ]);
     expect(stormLines[2].filter((s) => s.className)).toEqual([
       { text: 'P6SM SCT040', className: 'vfr' },
     ]);
+  });
+
+  it('highlights serious present-weather sections (e.g. -TSRA BR, FU, FC) and wind shear (WS)', () => {
+    for (const serious of ['-TSRA', 'TS', 'VCTS', 'FU', 'FC', '+FC', 'VA', 'GR', 'SQ', 'FZRA', '+RA']) {
+      expect(isSeriousWxToken(serious)).toBe(true);
+    }
+    for (const mild of ['-RA', 'BR', 'FG', 'HZ', '-DZ', 'NSW', 'RMK']) {
+      expect(isSeriousWxToken(mild)).toBe(false);
+    }
+
+    const report = [
+      'METAR KAUS 120253Z 19015KT 2SM -TSRA BR BKN012 RMK AO2 +FC WS020/19040KT',
+      '  FM120900 16005KT P6SM SCT030 WS020/19040KT',
+      '  TEMPO 1212/1215 3SM FU HZ SCT025',
+      '  BECMG 1216/1218 5SM +FC FG BKN015',
+      '  BECMG 1220/1222 WS015/VRB25G40KT',
+    ].join('\n');
+
+    const lines = parseReportLines(report);
+    expect(lines.map((segs) => segs.map((s) => s.text).join(''))).toEqual(report.split('\n'));
+
+    const tagged = (i: number) => lines[i].filter((s) => s.className).map((s) => [s.text, s.className]);
+
+    expect(tagged(0)).toEqual([
+      ['2SM', 'ifr'],
+      ['-TSRA BR', 'wx-alert'],
+      ['BKN012', 'ifr'],
+    ]);
+    expect(tagged(1)).toEqual([
+      ['P6SM SCT030', 'vfr'],
+      ['WS020/19040KT', 'wx-alert'],
+    ]);
+    expect(tagged(2)).toEqual([
+      ['3SM', 'mvfr'],
+      ['FU HZ', 'wx-alert'],
+      ['SCT025', 'mvfr'],
+    ]);
+    expect(tagged(3)).toEqual([
+      ['5SM', 'mvfr'],
+      ['+FC FG', 'wx-alert'],
+      ['BKN015', 'mvfr'],
+    ]);
+    expect(tagged(4)).toEqual([['WS015/VRB25G40KT', 'wx-alert']]);
   });
 });

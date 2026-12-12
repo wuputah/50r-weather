@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { FormattedReport } from '~/components/RawReportsSection';
 import { ADSB_STALE_MS, AWC_URL, FIELD_LAT, FIELD_LON } from '~/config/station';
 import { useTraffic } from '~/hooks/useTraffic';
 import {
@@ -1506,7 +1507,11 @@ function StationTooltipContent({ hit }: { hit: Extract<HoveredRadarHit, { kind: 
         )}
         <span className="tipage">{age} min old</span>
       </div>
-      <pre className="tipmetar">{m.rawOb || 'METAR details unavailable'}</pre>
+      <FormattedReport
+        text={typeof m.rawOb === 'string' ? m.rawOb.trim() : ''}
+        fallback="METAR details unavailable"
+        className="tipmetar"
+      />
     </>
   );
 }

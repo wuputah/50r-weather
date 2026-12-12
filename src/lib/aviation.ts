@@ -6,6 +6,7 @@ import {
   RUNWAY_ENDS,
 } from '~/config/station';
 import { fmt, fresh, localTime, num, tzAbbr } from '~/lib/time';
+import { isSeriousWxToken, parseWxToken } from '~/lib/wxDecode';
 import type { CloudLayer, FlightCategory, MetarObservation, WeatherCache } from '~/types/weather';
 
 const CEILING_COVERS = ['BKN', 'OVC', 'OVX', 'VV'] as const;
@@ -483,15 +484,19 @@ export function computeAloftRows(data: WeatherCache, nowMs = Date.now()): AloftR
   });
 }
 
+export type ReportHighlightClass = FlightCategoryClass | 'wx-alert';
+
 export interface ReportSegment {
   text: string;
-  className?: FlightCategoryClass;
+  className?: ReportHighlightClass;
 }
 
 const REPORT_VISIBILITY_RE =
   /(?:^|\s)((?:[1-9]\d*\s+\d+\/\d+|(?:P|M)?(?:\d+\/\d+|\d+(?:\.\d+)?))SM|CAVOK)(?=\s|$)/g;
 const REPORT_SKY_RE =
   /(?:^|\s)((?:(FEW|SCT|BKN|OVC|OVX|VV)(\d{3}|\/{3})(?:CB|TCU|\/{3})?)|SKC|CLR|NSC|NCD)(?=\s|$)/g;
+const REPORT_WS_TOKEN_RE = /^WS\d{3}\/(?:VRB|\d{3})\d{2,3}(?:G\d{2,3})?(?:KT|MPS)$/i;
+const REPORT_WS_PHRASE_RE = /\bWS\s+(?:ALL\s+RWY|R(?:WY)?\s*\d{2}[LRC]?)(?=\s|$)/gi;
 
 function parseReportVisibilitySm(token: string): number | null {
   if (token === 'CAVOK') return 10;
@@ -525,13 +530,10 @@ function parseReportVisibilitySm(token: string): number | null {
 interface TextSpan {
   start: number;
   end: number;
+  className?: ReportHighlightClass;
 }
 
-function parseReportLine(line: string): ReportSegment[] {
-  if (!line) return [{ text: '' }];
-
-  const rmkIdx = line.search(/(?:^|\s)RMK(?=\s|$)/);
-  const scan = rmkIdx === -1 ? line : line.slice(0, rmkIdx);
+function collectCategorySpans(scan: string): TextSpan[] {
   const spans: TextSpan[] = [];
   let visClass: FlightCategoryClass | '' = '';
   let hasCavok = false;
@@ -581,27 +583,82 @@ function parseReportLine(line: string): ReportSegment[] {
         : '';
 
   const lineClass = worstCategoryClass(visClass, skyClass);
-  if (!lineClass || !spans.length) return [{ text: line }];
+  if (!lineClass || !spans.length) return [];
 
   spans.sort((a, b) => a.start - b.start);
   const merged: TextSpan[] = [];
   for (const span of spans) {
     const prev = merged[merged.length - 1];
-    if (prev && span.start >= prev.end && /^\s+$/.test(line.slice(prev.end, span.start))) {
+    if (prev && span.start >= prev.end && /^\s+$/.test(scan.slice(prev.end, span.start))) {
       prev.end = span.end;
     } else if (!prev || span.start >= prev.end) {
-      merged.push({ ...span });
+      merged.push({ ...span, className: lineClass });
     }
   }
+  return merged;
+}
+
+function collectAlertSpans(scan: string): TextSpan[] {
+  const alerts: TextSpan[] = [];
+  let wxRun: { start: number; end: number; hasSerious: boolean } | null = null;
+
+  const flushWxRun = () => {
+    if (wxRun?.hasSerious) {
+      alerts.push({ start: wxRun.start, end: wxRun.end, className: 'wx-alert' });
+    }
+    wxRun = null;
+  };
+
+  for (const match of scan.matchAll(/\S+/g)) {
+    const token = match[0];
+    const start = match.index ?? 0;
+    const end = start + token.length;
+
+    if (parseWxToken(token)) {
+      const serious = isSeriousWxToken(token);
+      if (wxRun) {
+        wxRun.end = end;
+        wxRun.hasSerious ||= serious;
+      } else {
+        wxRun = { start, end, hasSerious: serious };
+      }
+      continue;
+    }
+
+    flushWxRun();
+    if (REPORT_WS_TOKEN_RE.test(token)) {
+      alerts.push({ start, end, className: 'wx-alert' });
+    }
+  }
+  flushWxRun();
+
+  for (const match of scan.matchAll(REPORT_WS_PHRASE_RE)) {
+    const start = match.index ?? 0;
+    alerts.push({ start, end: start + match[0].length, className: 'wx-alert' });
+  }
+
+  return alerts;
+}
+
+function parseReportLine(line: string): ReportSegment[] {
+  if (!line) return [{ text: '' }];
+
+  const rmkIdx = line.search(/(?:^|\s)RMK(?=\s|$)/);
+  const scan = rmkIdx === -1 ? line : line.slice(0, rmkIdx);
+  const spans = [...collectCategorySpans(scan), ...collectAlertSpans(scan)];
+  if (!spans.length) return [{ text: line }];
+
+  spans.sort((a, b) => a.start - b.start || (a.className === 'wx-alert' ? -1 : 1));
 
   const segments: ReportSegment[] = [];
   let cursor = 0;
 
-  for (const span of merged) {
+  for (const span of spans) {
+    if (span.start < cursor) continue;
     if (span.start > cursor) {
       segments.push({ text: line.slice(cursor, span.start) });
     }
-    segments.push({ text: line.slice(span.start, span.end), className: lineClass });
+    segments.push({ text: line.slice(span.start, span.end), className: span.className });
     cursor = span.end;
   }
 
@@ -612,7 +669,7 @@ function parseReportLine(line: string): ReportSegment[] {
   return segments;
 }
 
-/** Parse each METAR/TAF line, evaluating combined vis + ceiling flight category and coloring only vis/sky tokens. */
+/** Parse each METAR/TAF line, coloring vis/sky flight categories and alerting on serious weather and wind shear. */
 export function parseReportLines(report: string): ReportSegment[][] {
   return report.split(/\r?\n/).map(parseReportLine);
 }
