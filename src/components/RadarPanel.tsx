@@ -11,6 +11,7 @@ import {
   findHoveredTarget,
   getVisibleTileRange,
   panCenterByDelta,
+  RADAR_RANGE_RINGS_NM,
   zoomAroundPoint,
   type HoveredRadarHit,
   type VisibleTileRange,
@@ -1431,8 +1432,8 @@ export function RadarPanel({
           {awcMode
             ? 'NOAA Aviation Weather Center · native map'
             : isTrafficView
-              ? `${trafficSourceLabel} · 25/50 NM rings${trafficRetrying ? ' · Retrying' : ''}`
-              : 'IEM NEXRAD · 25/50 NM rings'}
+              ? `${trafficSourceLabel} · ${RADAR_RANGE_RINGS_NM.join('/')} NM rings${trafficRetrying ? ' · Retrying' : ''}`
+              : `IEM NEXRAD · ${RADAR_RANGE_RINGS_NM.join('/')} NM rings`}
         </small>
       </div>
     </section>

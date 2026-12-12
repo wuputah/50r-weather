@@ -4,17 +4,20 @@ import {
   chooseTileZoom,
   computeDefaultRadarZoom,
   DEFAULT_RING_FILL_RATIO,
+  DEFAULT_RING_RADIUS_NM,
   getVisibleTileRange,
   latToWorldY,
   layoutStationLabels,
   lonToWorldX,
   panCenterByDelta,
   projectViewport,
+  RADAR_RANGE_RINGS_NM,
   worldXToLon,
   worldYToLat,
   zoomAroundPoint,
 } from '~/lib/radarMath';
 import { RadarTileCache, tileKey, type TileImageLike, type TileRequest } from '~/lib/radarTileCache';
+import { drawRadarScene } from '~/lib/radarRenderer';
 import type { WeatherCache } from '~/types/weather';
 
 function fakeImg(w = 256, h = 256): TileImageLike {
@@ -102,7 +105,10 @@ describe('radar Mercator pan & zoom math', () => {
     expect(home?.y).toBeCloseTo(300, 5);
   });
 
-  it('scales default zoom to viewport size so the 50 NM ring fits cleanly', () => {
+  it('scales default zoom to viewport size so the 100 NM ring fits cleanly', () => {
+    expect(DEFAULT_RING_RADIUS_NM).toBe(100);
+    expect(RADAR_RANGE_RINGS_NM).toEqual([25, 50, 100]);
+
     const smallZ = computeDefaultRadarZoom(480, 320, 29.8503);
     const mediumZ = computeDefaultRadarZoom(800, 520, 29.8503);
     const largeZ = computeDefaultRadarZoom(1280, 840, 29.8503);
@@ -116,7 +122,8 @@ describe('radar Mercator pan & zoom math', () => {
       [1280, 840, largeZ],
     ] as const) {
       const world = 256 * 2 ** z;
-      const ringDiameterPx = (100 * world) / (21600 * Math.cos((29.8503 * Math.PI) / 180));
+      const ringDiameterPx =
+        (DEFAULT_RING_RADIUS_NM * 2 * world) / (21600 * Math.cos((29.8503 * Math.PI) / 180));
       expect(ringDiameterPx).toBeCloseTo(Math.min(w, h) * DEFAULT_RING_FILL_RATIO, 2);
       expect(ringDiameterPx).toBeLessThan(Math.min(w, h));
     }
@@ -181,6 +188,65 @@ describe('radar Mercator pan & zoom math', () => {
     const crowdedLayout = layoutStationLabels(crowdedProj.stations, 300, 220, 0.85);
     expect(crowdedLayout.byId.has('50R')).toBe(true);
     expect(crowdedLayout.labels.length).toBeLessThan(crowdedProj.stations.length);
+  });
+
+  it('draws 25, 50, and 100 NM range rings around 50R in drawRadarScene', () => {
+    const dashedArcRadii: number[] = [];
+    const dashStack: boolean[] = [];
+    let isDashed = false;
+    const ctx = {
+      setTransform: vi.fn(),
+      fillRect: vi.fn(),
+      save: vi.fn(() => {
+        dashStack.push(isDashed);
+      }),
+      restore: vi.fn(() => {
+        isDashed = dashStack.pop() ?? false;
+      }),
+      setLineDash: vi.fn((pattern: number[]) => {
+        isDashed = pattern.length > 0;
+      }),
+      beginPath: vi.fn(),
+      arc: vi.fn((_x: number, _y: number, r: number) => {
+        if (isDashed) dashedArcRadii.push(r);
+      }),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      measureText: vi.fn((text: string) => ({ width: text.length * 7 })),
+      strokeText: vi.fn(),
+      fillText: vi.fn(),
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineJoin: 'miter',
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+    } as unknown as CanvasRenderingContext2D;
+
+    const cache = new RadarTileCache();
+    const width = 800;
+    const height = 520;
+    const zoom = computeDefaultRadarZoom(width, height, 29.8503);
+
+    drawRadarScene({
+      ctx,
+      cache,
+      width,
+      height,
+      dpr: 1,
+      lat: 29.8503,
+      lon: -97.6724,
+      zoom,
+      activeRadarLayer: null,
+      data: {},
+      nowMs: 1_700_000_000_000,
+    });
+
+    expect(dashedArcRadii).toHaveLength(3);
+    expect(dashedArcRadii[1]).toBeCloseTo(dashedArcRadii[0] * 2, 5);
+    expect(dashedArcRadii[2]).toBeCloseTo(dashedArcRadii[0] * 4, 5);
+    expect(dashedArcRadii[2] * 2).toBeCloseTo(Math.min(width, height) * DEFAULT_RING_FILL_RATIO, 2);
   });
 });
 

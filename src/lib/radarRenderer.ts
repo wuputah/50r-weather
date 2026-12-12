@@ -10,6 +10,7 @@ import {
   MIN_TILE_ZOOM,
   projectAircraft,
   projectViewport,
+  RADAR_RANGE_RINGS_NM,
   STATION_VECTOR_SCALE,
   stationLabelFontPx,
   trafficLabelFontPx,
@@ -243,14 +244,14 @@ export function drawRadarScene({
   const vectorScale = computeRadarVectorScale(width, height);
   const stationScale = vectorScale * STATION_VECTOR_SCALE;
 
-  // 1. 25 / 50 NM range rings around 50R
+  // 1. 25 / 50 / 100 NM range rings around 50R
   const home = stations.find((s) => s.id === RADAR_AIRPORTS[0].id);
   if (home) {
     ctx.save();
     ctx.strokeStyle = '#b6cadd88';
     ctx.lineWidth = Math.max(1, vectorScale * 0.9);
     ctx.setLineDash([4 * vectorScale, 4 * vectorScale]);
-    for (const nm of [25, 50]) {
+    for (const nm of RADAR_RANGE_RINGS_NM) {
       ctx.beginPath();
       ctx.arc(
         home.x,
