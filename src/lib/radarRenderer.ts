@@ -211,8 +211,8 @@ function drawSigmetLayer(
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.fillStyle = 'rgba(255, 69, 69, 0.12)';
-  ctx.strokeStyle = '#ff4545';
+  ctx.fillStyle = 'rgba(139, 0, 0, 0.09)';
+  ctx.strokeStyle = '#8b0000';
   ctx.lineWidth = Math.max(1, 1.2 * scale);
 
   for (const ps of sigmets) {

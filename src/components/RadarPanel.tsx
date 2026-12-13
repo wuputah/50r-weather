@@ -1479,7 +1479,7 @@ export function RadarPanel({
             <span>● Unknown</span>
             <span style={{ color: '#ffffff' }}>━ Wind</span>
             <span style={{ color: '#ff4545' }}>━ Gust</span>
-            {activeSigmetCount > 0 && <span style={{ color: '#ff4545' }}>━ SIGMET</span>}
+            {activeSigmetCount > 0 && <span style={{ color: '#a81818' }}>━ SIGMET</span>}
             {isTrafficView && (
               <span style={{ color: trafficOffline ? '#ffd18a' : '#5ee3ff' }}>
                 {trafficOffline ? '✈ Traffic offline' : `✈ ${visibleTrafficCount} Traffic`}
