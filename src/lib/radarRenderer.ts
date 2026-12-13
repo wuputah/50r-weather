@@ -9,6 +9,7 @@ import {
   MAX_TILE_ZOOM,
   MIN_TILE_ZOOM,
   projectAircraft,
+  projectSigmets,
   projectViewport,
   RADAR_RANGE_RINGS_NM,
   STATION_VECTOR_SCALE,
@@ -193,6 +194,45 @@ function drawTrafficLayer(
   ctx.restore();
 }
 
+function drawSigmetLayer(
+  ctx: CanvasRenderingContext2D,
+  zoom: number,
+  lat: number,
+  lon: number,
+  width: number,
+  height: number,
+  data: WeatherCache,
+  nowMs: number,
+  scale: number
+): void {
+  const sigmets = projectSigmets(zoom, lat, lon, width, height, data, nowMs);
+  if (!sigmets.length) return;
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.fillStyle = 'rgba(255, 69, 69, 0.12)';
+  ctx.strokeStyle = '#ff4545';
+  ctx.lineWidth = Math.max(1, 1.2 * scale);
+
+  for (const ps of sigmets) {
+    ctx.beginPath();
+    for (const ring of ps.rings) {
+      if (ring.length < 3) continue;
+      ctx.moveTo(ring[0].x, ring[0].y);
+      for (let i = 1; i < ring.length; i++) {
+        ctx.lineTo(ring[i].x, ring[i].y);
+      }
+      ctx.closePath();
+    }
+
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 export interface DrawRadarSceneParams {
   ctx: CanvasRenderingContext2D;
   cache: RadarTileCache;
@@ -243,6 +283,9 @@ export function drawRadarScene({
   const { world, stations } = projectViewport(zoom, lat, lon, width, height, data, nowMs);
   const vectorScale = computeRadarVectorScale(width, height);
   const stationScale = vectorScale * STATION_VECTOR_SCALE;
+
+  // 0. Active SIGMET polygons (below range rings, traffic, and station markers)
+  drawSigmetLayer(ctx, zoom, lat, lon, width, height, data, nowMs, vectorScale);
 
   // 1. 25 / 50 / 100 NM range rings around 50R
   const home = stations.find((s) => s.id === RADAR_AIRPORTS[0].id);

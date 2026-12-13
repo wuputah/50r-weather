@@ -5,6 +5,7 @@ import {
   RADAR_AIRPORTS,
   RADAR_METAR_RADIUS_NM,
 } from '~/config/station';
+import { getActiveSigmets, type ActiveSigmet } from '~/lib/advisories';
 import { flightCat } from '~/lib/aviation';
 import { fresh, num } from '~/lib/time';
 import {
@@ -544,6 +545,14 @@ export interface ProjectedAircraft {
   distSqFromField: number;
 }
 
+export interface ProjectedSigmet {
+  sigmet: ActiveSigmet;
+  rings: Array<Array<{ x: number; y: number }>>;
+  labelX: number;
+  labelY: number;
+  bounds: ScreenBox;
+}
+
 export type HoveredRadarHit =
   | {
       kind: 'station';
@@ -555,6 +564,13 @@ export type HoveredRadarHit =
   | {
       kind: 'aircraft';
       ac: TrafficAircraft;
+      boxX: number;
+      boxY: number;
+      rect: DOMRect;
+    }
+  | {
+      kind: 'sigmet';
+      sigmet: ActiveSigmet;
       boxX: number;
       boxY: number;
       rect: DOMRect;
@@ -1006,49 +1022,179 @@ export function findHoveredTarget(
     weatherNowMs
   );
 
-  if (!traffic?.enabled || !traffic.snapshot?.aircraft.length) {
-    return stationHit ? { kind: 'station', ...stationHit } : null;
-  }
-
   const rect = rb.getBoundingClientRect();
   if (!rect.width || !rect.height) return null;
   const cursorX = clientX - rect.left;
   const cursorY = clientY - rect.top;
-  const vectorScale = computeRadarVectorScale(rect.width, rect.height);
-  const acHitRadius = Math.max(14, 11 * vectorScale);
 
-  const projected = projectAircraft(
-    zoom,
-    centerLat,
-    centerLon,
-    rect.width,
-    rect.height,
-    traffic.snapshot,
-    traffic.filterMode,
-    traffic.nowMs
-  );
+  if (traffic?.enabled && traffic.snapshot?.aircraft.length) {
+    const vectorScale = computeRadarVectorScale(rect.width, rect.height);
+    const acHitRadius = Math.max(14, 11 * vectorScale);
 
-  let bestAc: ProjectedAircraft | null = null;
-  let bestAcDist = Infinity;
-  // Iterate from highest draw priority (low-alt, closest to 50R) downward
-  for (let i = projected.length - 1; i >= 0; i--) {
-    const p = projected[i];
-    const dist = Math.hypot(cursorX - p.x, cursorY - p.y);
-    if (dist <= acHitRadius && dist < bestAcDist) {
-      bestAcDist = dist;
-      bestAc = p;
+    const projected = projectAircraft(
+      zoom,
+      centerLat,
+      centerLon,
+      rect.width,
+      rect.height,
+      traffic.snapshot,
+      traffic.filterMode,
+      traffic.nowMs
+    );
+
+    let bestAc: ProjectedAircraft | null = null;
+    let bestAcDist = Infinity;
+    // Iterate from highest draw priority (low-alt, closest to 50R) downward
+    for (let i = projected.length - 1; i >= 0; i--) {
+      const p = projected[i];
+      const dist = Math.hypot(cursorX - p.x, cursorY - p.y);
+      if (dist <= acHitRadius && dist < bestAcDist) {
+        bestAcDist = dist;
+        bestAc = p;
+      }
+    }
+
+    if (
+      bestAc &&
+      (!stationHit || bestAcDist <= Math.hypot(cursorX - stationHit.boxX, cursorY - stationHit.boxY))
+    ) {
+      return {
+        kind: 'aircraft',
+        ac: bestAc.ac,
+        boxX: bestAc.x,
+        boxY: bestAc.y,
+        rect,
+      };
     }
   }
 
-  if (bestAc && (!stationHit || bestAcDist <= Math.hypot(cursorX - stationHit.boxX, cursorY - stationHit.boxY))) {
-    return {
-      kind: 'aircraft',
-      ac: bestAc.ac,
-      boxX: bestAc.x,
-      boxY: bestAc.y,
-      rect,
-    };
+  if (stationHit) {
+    return { kind: 'station', ...stationHit };
   }
 
-  return stationHit ? { kind: 'station', ...stationHit } : null;
+  const sigmets = projectSigmets(zoom, centerLat, centerLon, rect.width, rect.height, data, weatherNowMs);
+  for (let i = sigmets.length - 1; i >= 0; i--) {
+    const ps = sigmets[i];
+    if (
+      cursorX < ps.bounds.x1 ||
+      cursorX > ps.bounds.x2 ||
+      cursorY < ps.bounds.y1 ||
+      cursorY > ps.bounds.y2
+    ) {
+      continue;
+    }
+    if (ps.rings.some((ring) => pointInRing(cursorX, cursorY, ring))) {
+      return {
+        kind: 'sigmet',
+        sigmet: ps.sigmet,
+        boxX: cursorX,
+        boxY: cursorY,
+        rect,
+      };
+    }
+  }
+
+  return null;
+}
+
+export function pointInRing(
+  px: number,
+  py: number,
+  ring: ReadonlyArray<{ x: number; y: number }>
+): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i].x;
+    const yi = ring[i].y;
+    const xj = ring[j].x;
+    const yj = ring[j].y;
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+export function projectSigmets(
+  zoom: number,
+  centerLat: number,
+  centerLon: number,
+  viewportW: number,
+  viewportH: number,
+  data: WeatherCache,
+  nowMs = Date.now()
+): ProjectedSigmet[] {
+  if (viewportW <= 0 || viewportH <= 0) return [];
+  const active = getActiveSigmets(data, nowMs);
+  if (!active.length) return [];
+
+  const world = 256 * 2 ** zoom;
+  const left = lonToWorldX(centerLon, world) - viewportW / 2;
+  const top = latToWorldY(centerLat, world) - viewportH / 2;
+  const margin = 20;
+
+  const projected: ProjectedSigmet[] = [];
+  for (const sigmet of active) {
+    let x1 = Infinity;
+    let y1 = Infinity;
+    let x2 = -Infinity;
+    let y2 = -Infinity;
+
+    const rings = sigmet.rings.map((ring) =>
+      ring.map(([lon, lat]) => {
+        const x = lonToWorldX(lon, world) - left;
+        const y = latToWorldY(lat, world) - top;
+        if (x < x1) x1 = x;
+        if (y < y1) y1 = y;
+        if (x > x2) x2 = x;
+        if (y > y2) y2 = y;
+        return { x, y };
+      })
+    );
+
+    if (x2 < -margin || x1 > viewportW + margin || y2 < -margin || y1 > viewportH + margin) {
+      continue;
+    }
+
+    // Compute centroid of primary ring (ignoring duplicated closing vertex if present)
+    const primary = rings[0];
+    const last = primary[primary.length - 1];
+    const count =
+      primary.length > 1 && primary[0].x === last.x && primary[0].y === last.y
+        ? primary.length - 1
+        : primary.length;
+    let sumX = 0;
+    let sumY = 0;
+    for (let i = 0; i < count; i++) {
+      sumX += primary[i].x;
+      sumY += primary[i].y;
+    }
+    let labelX = sumX / count;
+    let labelY = sumY / count;
+
+    const pad = 28;
+    if (
+      labelX < pad ||
+      labelX > viewportW - pad ||
+      labelY < pad ||
+      labelY > viewportH - pad
+    ) {
+      const visX1 = Math.max(pad, Math.min(viewportW - pad, x1));
+      const visX2 = Math.max(pad, Math.min(viewportW - pad, x2));
+      const visY1 = Math.max(pad, Math.min(viewportH - pad, y1));
+      const visY2 = Math.max(pad, Math.min(viewportH - pad, y2));
+      labelX = (visX1 + visX2) / 2;
+      labelY = (visY1 + visY2) / 2;
+    }
+
+    projected.push({
+      sigmet,
+      rings,
+      labelX,
+      labelY,
+      bounds: { x1, y1, x2, y2 },
+    });
+  }
+
+  return projected;
 }

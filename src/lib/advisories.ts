@@ -12,6 +12,19 @@ export interface AdvisoriesResult {
   unknownFeeds: Array<'SIGMET' | 'G-AIRMET'>;
 }
 
+export interface ActiveSigmet {
+  id: string;
+  hazard: string;
+  severity?: string;
+  qualifier?: string;
+  label: string;
+  level?: string;
+  validFromSec?: number;
+  validToSec?: number;
+  isConvective: boolean;
+  rings: Array<Array<[number, number]>>;
+}
+
 function epochSeconds(x: unknown): number {
   if (typeof x === 'number') return x;
   if (typeof x === 'string') return Date.parse(x) / 1000;
@@ -113,4 +126,105 @@ export function getAdvisories(data: WeatherCache, nowMs = Date.now()): Advisorie
 
   const unknownFeeds = [...new Set(unknown)].map((k) => (k === 'airmet' ? 'G-AIRMET' : 'SIGMET'));
   return { items, unknownFeeds };
+}
+
+function formatAdvisoryLabel(
+  hazard?: string,
+  airSigmetType?: string,
+  type?: string,
+  severity?: string,
+  qualifier?: string
+): string {
+  const raw = [hazard ?? airSigmetType ?? type, severity, qualifier]
+    .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+    .join(' ');
+  return raw
+    .replace(/\bICE MOD\b/i, 'Moderate icing')
+    .replace(/\bTURB MOD\b/i, 'Moderate turbulence');
+}
+
+export function getActiveSigmets(data: WeatherCache, nowMs = Date.now()): ActiveSigmet[] {
+  const fc = fresh(data, 'sigmet', 900, nowMs);
+  if (!fc || fc.type !== 'FeatureCollection' || !Array.isArray(fc.features)) {
+    return [];
+  }
+
+  const now = nowMs / 1000;
+  const result: ActiveSigmet[] = [];
+  const seen = new Set<string>();
+
+  for (const f of fc.features) {
+    const r = f.properties || {};
+    if (typeof r.airSigmetType === 'string' && /OUTLOOK/i.test(r.airSigmetType)) {
+      continue;
+    }
+
+    const start = epochSeconds(r.validTimeFrom ?? r.validTime ?? r.forecastTime);
+    const end = epochSeconds(r.validTimeTo);
+    if (num(end) && end < now) continue;
+    if (num(start) && start > now) continue;
+
+    const g = f.geometry;
+    const polys =
+      g?.type === 'Polygon'
+        ? [g.coordinates as number[][][]]
+        : g?.type === 'MultiPolygon'
+          ? (g.coordinates as number[][][][])
+          : null;
+    if (!polys) continue;
+
+    const rings: Array<Array<[number, number]>> = [];
+    for (const poly of polys) {
+      const ring = poly?.[0];
+      if (
+        Array.isArray(ring) &&
+        ring.length >= 3 &&
+        ring.every((p) => Array.isArray(p) && num(p[0]) && num(p[1]))
+      ) {
+        rings.push(ring.map((p) => [p[0], p[1]] as [number, number]));
+      }
+    }
+    if (!rings.length) continue;
+
+    const hazard =
+      typeof r.hazard === 'string' && r.hazard.trim()
+        ? r.hazard.trim()
+        : typeof r.airSigmetType === 'string' && r.airSigmetType.trim()
+          ? r.airSigmetType.trim()
+          : typeof r.type === 'string' && r.type.trim()
+            ? r.type.trim()
+            : 'SIGMET';
+    const label = formatAdvisoryLabel(
+      r.hazard,
+      r.airSigmetType,
+      r.type,
+      r.severity,
+      r.qualifier
+    ) || 'SIGMET';
+    const levelParts = [r.base ?? r.minFt, r.top ?? r.maxFt].filter(
+      (x) => x != null && String(x).trim() !== ''
+    );
+    const level = levelParts.length ? levelParts.join('–') : undefined;
+    const isConvective = /CONV|TS|THUNDER/i.test(hazard);
+
+    const firstPt = rings[0][0];
+    const id = `${label}|${level ?? ''}|${firstPt[0].toFixed(3)},${firstPt[1].toFixed(3)}|${num(start) ? start : ''}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    result.push({
+      id,
+      hazard,
+      severity: typeof r.severity === 'string' ? r.severity : undefined,
+      qualifier: typeof r.qualifier === 'string' ? r.qualifier : undefined,
+      label,
+      level,
+      validFromSec: num(start) ? start : undefined,
+      validToSec: num(end) ? end : undefined,
+      isConvective,
+      rings,
+    });
+  }
+
+  return result;
 }

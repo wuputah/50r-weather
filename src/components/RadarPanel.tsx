@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { FormattedReport } from '~/components/RawReportsSection';
 import { ADSB_STALE_MS, AWC_URL, FIELD_LAT, FIELD_LON } from '~/config/station';
 import { useTraffic } from '~/hooks/useTraffic';
+import { getActiveSigmets, type ActiveSigmet } from '~/lib/advisories';
 import {
   chooseTileZoom,
   clampRadarCenter,
@@ -279,9 +280,10 @@ export function RadarPanel({
   const getActiveFrame = useCallback((): { frame: RadarFrameSpec | null; index: number } => {
     const frames = radarFramesRef.current;
     if (!radarValidRef.current || !frames.length) return { frame: null, index: 0 };
-    const idx = pausedRef.current
-      ? frames.length - 1
-      : ((frameIndexRef.current % frames.length) + frames.length) % frames.length;
+    const idx =
+      activeLayerRef.current === 'traffic' || pausedRef.current
+        ? frames.length - 1
+        : ((frameIndexRef.current % frames.length) + frames.length) % frames.length;
     return { frame: frames[idx] ?? null, index: idx };
   }, []);
 
@@ -366,8 +368,13 @@ export function RadarPanel({
         activeFrame !== null &&
         Date.now() - activeFrame.t.getTime() <= RADAR_STALE_MS;
 
+      const showRadar = activeLayerRef.current === 'radar';
       const framesSig = frames.length ? frames[frames.length - 1].key : 'none';
-      const modeSig = pausedRef.current ? `paused:${activeFrame?.key ?? 'none'}` : 'play';
+      const modeSig = !showRadar
+        ? `traffic:${activeFrame?.key ?? 'none'}`
+        : pausedRef.current
+          ? `paused:${activeFrame?.key ?? 'none'}`
+          : 'play';
       const sig = [
         tileZ,
         range.minX,
@@ -413,8 +420,8 @@ export function RadarPanel({
       if (activeNotStale && activeFrame) {
         pushGrid(activeFrame.layer, range, 1, (x, y) => radarTileUrl(activeFrame.key, tileZ, x, y));
 
-        // Prefetch remaining visible radar timestamps in playback order (skipped while paused)
-        if (!pausedRef.current) {
+        // Prefetch remaining visible radar timestamps in playback order (skipped while paused or in traffic mode)
+        if (showRadar && !pausedRef.current) {
           for (let offset = 1; offset < frames.length; offset++) {
             const f = frames[(activeIdx + offset) % frames.length];
             if (Date.now() - f.t.getTime() > RADAR_STALE_MS) continue;
@@ -458,7 +465,7 @@ export function RadarPanel({
     const showRadar = activeLayerRef.current === 'radar';
     const { frame } = getActiveFrame();
     const activeRadarLayer =
-      showRadar && radarValidRef.current && frame && Date.now() - frame.t.getTime() <= RADAR_STALE_MS
+      radarValidRef.current && frame && Date.now() - frame.t.getTime() <= RADAR_STALE_MS
         ? frame.layer
         : null;
 
@@ -1262,6 +1269,8 @@ export function RadarPanel({
     return filterTrafficAircraft(traffic.aircraft, trafficFilter, cameraRef.current.zoom).length;
   }, [traffic, trafficFilter]);
 
+  const activeSigmetCount = useMemo(() => getActiveSigmets(data, nowMs).length, [data, nowMs]);
+
   const trafficSourceLabel = traffic?.source || 'adsb.fi';
   const trafficOffline = Boolean(isTrafficView && traffic?.error && !traffic.aircraft.length);
   const trafficRetrying = Boolean(isTrafficView && traffic?.error && traffic.aircraft.length > 0);
@@ -1452,8 +1461,10 @@ export function RadarPanel({
           {hoveredHit &&
             (hoveredHit.kind === 'station' ? (
               <StationTooltipContent hit={hoveredHit} />
-            ) : (
+            ) : hoveredHit.kind === 'aircraft' ? (
               <AircraftTooltipContent ac={hoveredHit.ac} source={trafficSourceLabel} />
+            ) : (
+              <SigmetTooltipContent sigmet={hoveredHit.sigmet} />
             ))}
         </div>
       </div>
@@ -1468,6 +1479,7 @@ export function RadarPanel({
             <span>● Unknown</span>
             <span style={{ color: '#ffffff' }}>━ Wind</span>
             <span style={{ color: '#ff4545' }}>━ Gust</span>
+            {activeSigmetCount > 0 && <span style={{ color: '#ff4545' }}>━ SIGMET</span>}
             {isTrafficView && (
               <span style={{ color: trafficOffline ? '#ffd18a' : '#5ee3ff' }}>
                 {trafficOffline ? '✈ Traffic offline' : `✈ ${visibleTrafficCount} Traffic`}
@@ -1561,6 +1573,34 @@ function StationTooltipContent({ hit }: { hit: Extract<HoveredRadarHit, { kind: 
         fallback="METAR details unavailable"
         className="tipmetar"
       />
+    </>
+  );
+}
+
+function SigmetTooltipContent({ sigmet }: { sigmet: ActiveSigmet }) {
+  const fromText =
+    sigmet.validFromSec !== undefined
+      ? `${localTime(sigmet.validFromSec * 1000)} ${tzAbbr(sigmet.validFromSec * 1000)}`
+      : null;
+  const toText =
+    sigmet.validToSec !== undefined
+      ? `${localTime(sigmet.validToSec * 1000)} ${tzAbbr(sigmet.validToSec * 1000)}`
+      : null;
+
+  return (
+    <>
+      <div className="tiphead">
+        <b>SIGMET</b>
+        <span className="typebadge">{sigmet.label}</span>
+      </div>
+      <div className="tipaircraft">
+        {sigmet.level && <div>Levels {sigmet.level}</div>}
+        {(fromText || toText) && (
+          <div className="tipmeta">
+            Valid {fromText ?? '—'} – {toText ?? '—'}
+          </div>
+        )}
+      </div>
     </>
   );
 }

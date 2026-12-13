@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { getAdvisories } from '~/lib/advisories';
+import { getActiveSigmets, getAdvisories } from '~/lib/advisories';
 import { getMockWeather } from '~/lib/mock';
-import { buildBarbFeathers, projectMap } from '~/lib/radarMath';
+import { buildBarbFeathers, pointInRing, projectMap, projectSigmets } from '~/lib/radarMath';
 import { normalizeRokuInput } from '~/server/rokuScheduler';
 import type { WeatherCache } from '~/types/weather';
 
@@ -155,5 +155,25 @@ describe('mock scenarios & Roku input helper', () => {
     expect(normalizeRokuInput('3')).toBe('InputHDMI3');
     expect(normalizeRokuInput('InputHDMI4')).toBe('InputHDMI4');
     expect(normalizeRokuInput('')).toBe('');
+  });
+});
+
+describe('radar SIGMET projection', () => {
+  it('extracts active SIGMETs (filtering expired/outlooks) and projects visible polygons', () => {
+    const nowMs = 1_700_000_000_000;
+    const storm = getMockWeather('storm', nowMs)!;
+    const active = getActiveSigmets(storm, nowMs);
+    expect(active).toHaveLength(1);
+    expect(active[0].isConvective).toBe(true);
+    expect(active[0].label).toContain('CONVECTIVE');
+    expect(active[0].rings[0]).toHaveLength(5);
+
+    const projected = projectSigmets(8, 29.8503, -97.6724, 600, 480, storm, nowMs);
+    expect(projected).toHaveLength(1);
+    expect(pointInRing(projected[0].labelX, projected[0].labelY, projected[0].rings[0])).toBe(true);
+
+    // Off-screen SIGMET (far away) should be culled
+    const farProjected = projectSigmets(8, 45.0, -70.0, 600, 480, storm, nowMs);
+    expect(farProjected).toHaveLength(0);
   });
 });
