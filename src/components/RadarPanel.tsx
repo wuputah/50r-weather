@@ -1462,7 +1462,7 @@ export function RadarPanel({
             (hoveredHit.kind === 'station' ? (
               <StationTooltipContent hit={hoveredHit} />
             ) : hoveredHit.kind === 'aircraft' ? (
-              <AircraftTooltipContent ac={hoveredHit.ac} source={trafficSourceLabel} />
+              <AircraftTooltipContent ac={hoveredHit.ac} />
             ) : (
               <SigmetTooltipContent sigmet={hoveredHit.sigmet} />
             ))}
@@ -1499,7 +1499,7 @@ export function RadarPanel({
   );
 }
 
-function AircraftTooltipContent({ ac, source }: { ac: TrafficAircraft; source: string }) {
+function AircraftTooltipContent({ ac }: { ac: TrafficAircraft }) {
   const gsText = ac.gsKt !== null ? `${Math.round(ac.gsKt)} kt` : '—';
   const trackText = ac.trackDeg !== null ? `${String(Math.round(ac.trackDeg)).padStart(3, '0')}°` : '—';
   const vertText = formatVerticalRate(ac.vertRateFpm);
@@ -1525,9 +1525,6 @@ function AircraftTooltipContent({ ac, source }: { ac: TrafficAircraft; source: s
           {ac.squawk ? ` · Sqwk ${ac.squawk}` : ''}
         </div>
         {ac.description && <div className="tipmeta">{ac.description}</div>}
-        <div className="tipmeta">
-          {source} · {ac.hex.toUpperCase()}
-        </div>
       </div>
     </>
   );
