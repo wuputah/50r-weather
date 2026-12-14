@@ -25,6 +25,12 @@ while sleep "$RELOAD_SEC"; do
     exit 0
   fi
 
+  HOUR=$((10#$(date '+%H')))
+  if [ "$HOUR" -ge 22 ] || [ "$HOUR" -lt 7 ]; then
+    printf '[%s] Quiet hours (22:00-07:00) — skipping reload.\n' "$(date '+%H:%M:%S')"
+    continue
+  fi
+
   osascript - "$URL" <<'APPLESCRIPT' >/dev/null 2>&1 || true
 on run argv
   set targetPrefix to item 1 of argv

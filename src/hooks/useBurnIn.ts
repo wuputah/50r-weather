@@ -2,6 +2,29 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BURN_IN_CONFIG } from '~/config/station';
 import { localHour } from '~/lib/time';
 
+const SLEEP_SESSION_KEY = 'lfcWasSleeping';
+
+function readSleepSession(): boolean {
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(SLEEP_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeSleepSession(sleeping: boolean): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    if (sleeping) {
+      sessionStorage.setItem(SLEEP_SESSION_KEY, '1');
+    } else {
+      sessionStorage.removeItem(SLEEP_SESSION_KEY);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 const shiftRadius = BURN_IN_CONFIG.pixelShiftMaxPx;
 
 const PIXEL_SHIFT_STEPS: ReadonlyArray<readonly [number, number]> = [
@@ -75,6 +98,7 @@ export function useBurnIn() {
     if (shouldSleep === sleepActiveRef.current) return;
     sleepActiveRef.current = shouldSleep;
     setSleepActive(shouldSleep);
+    writeSleepSession(shouldSleep);
     if (shouldSleep) {
       stopScreenSweep();
     }
@@ -82,6 +106,7 @@ export function useBurnIn() {
 
   const wakeDisplay = useCallback(() => {
     manualSleepRef.current = false;
+    writeSleepSession(false);
     if (inQuietHours()) {
       wakeUntilRef.current = Date.now() + BURN_IN_CONFIG.wakeSnoozeMs;
     }
@@ -157,6 +182,9 @@ export function useBurnIn() {
     }, BURN_IN_CONFIG.pixelShiftIntervalMs);
 
     const sleepInterval = setInterval(updateSleepState, 15_000);
+    if (inQuietHours() && !readSleepSession()) {
+      wakeUntilRef.current = Date.now() + BURN_IN_CONFIG.wakeSnoozeMs;
+    }
     updateSleepState();
     scheduleNextSweep(BURN_IN_CONFIG.sweepIntervalMs);
 
