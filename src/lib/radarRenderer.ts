@@ -107,31 +107,19 @@ function drawAircraftGlyph(
   const s = (p.ac.onGround ? 0.72 : p.isLowAlt ? 1 : 0.86) * scale;
   ctx.save();
   ctx.translate(p.x, p.y);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
+  ctx.lineJoin = 'miter';
+  ctx.miterLimit = 4;
 
   if (!p.ac.onGround && p.ac.trackDeg !== null) {
     ctx.rotate((p.ac.trackDeg * Math.PI) / 180);
     ctx.beginPath();
-    ctx.moveTo(0, -7.2 * s);
-    ctx.lineTo(1.3 * s, -2.0 * s);
-    ctx.lineTo(6.4 * s, 1.3 * s);
-    ctx.lineTo(6.4 * s, 2.7 * s);
-    ctx.lineTo(1.2 * s, 1.3 * s);
-    ctx.lineTo(1.0 * s, 4.4 * s);
-    ctx.lineTo(3.1 * s, 6.1 * s);
-    ctx.lineTo(3.1 * s, 7.0 * s);
-    ctx.lineTo(0, 6.0 * s);
-    ctx.lineTo(-3.1 * s, 7.0 * s);
-    ctx.lineTo(-3.1 * s, 6.1 * s);
-    ctx.lineTo(-1.0 * s, 4.4 * s);
-    ctx.lineTo(-1.2 * s, 1.3 * s);
-    ctx.lineTo(-6.4 * s, 2.7 * s);
-    ctx.lineTo(-6.4 * s, 1.3 * s);
-    ctx.lineTo(-1.3 * s, -2.0 * s);
+    ctx.moveTo(0, -4.6 * s);
+    ctx.lineTo(3.5 * s, 3.5 * s);
+    ctx.lineTo(0, 1.5 * s);
+    ctx.lineTo(-3.5 * s, 3.5 * s);
     ctx.closePath();
   } else {
-    const r = 3.8 * s;
+    const r = 2.7 * s;
     ctx.beginPath();
     ctx.moveTo(0, -r);
     ctx.lineTo(r, 0);
@@ -141,7 +129,7 @@ function drawAircraftGlyph(
   }
 
   ctx.strokeStyle = '#081827';
-  ctx.lineWidth = 2.6 * scale;
+  ctx.lineWidth = 1.9 * scale;
   ctx.stroke();
   ctx.fillStyle = p.color;
   ctx.fill();

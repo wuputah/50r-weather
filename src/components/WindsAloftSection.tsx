@@ -43,7 +43,13 @@ export function WindsAloftSection({ data, nowMs }: WindsAloftSectionProps) {
                     <td>{row.altitudeFt.toLocaleString()}</td>
                     <td>{String(row.dirDeg).padStart(3, '0')}°</td>
                     <td>{row.speedKt}</td>
-                    <td>{row.tempC}°</td>
+                    <td>
+                      {row.tempC !== null && row.tempC <= 5 ? (
+                        <span className="aloft-cold">{row.tempC}°</span>
+                      ) : (
+                        `${row.tempC}°`
+                      )}
+                    </td>
                   </tr>
                 )
               )}

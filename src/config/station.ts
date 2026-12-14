@@ -47,7 +47,7 @@ export const ADSB_STALE_MS = 45_000;
 export const ADSB_LOW_ALT_LIMIT_FT = 12_000;
 export const ADSB_DEFAULT_API_URL = `https://opendata.adsb.fi/api/v3/lat/${FIELD_LAT}/lon/${FIELD_LON}/dist/${ADSB_RADIUS_NM}`;
 
-export const ALOFT_PRESSURE_LEVELS = [1000, 975, 950, 925, 900, 850, 800, 750, 700] as const;
+export const ALOFT_PRESSURE_LEVELS = [1000, 975, 950, 925, 900, 850, 800, 750, 700, 650, 600] as const;
 export const ALOFT_DISPLAY_ALTITUDES = [3000, 6000, 8000, 9000, 10000] as const;
 
 export const BURN_IN_CONFIG = {

@@ -5,10 +5,8 @@ import {
   condensationAltitude,
   densityAltitude,
   formatWindReadout,
-  freezingAltitude,
   parseClouds,
   resolveWeatherTile,
-  trend,
   windColor,
   windReadoutColor,
 } from '~/lib/aviation';
@@ -43,15 +41,12 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
     : 'Observation unavailable';
 
   const condAlt = condensationAltitude(metar);
-  const freezeAlt = freezingAltitude(metar);
   const tempSecondary = metar ? toFahrenheitLabel(metar.temp) : undefined;
   const dewpSecondary = metar ? toFahrenheitLabel(metar.dewp) : undefined;
 
   const tempLines = metar
     ? num(metar.temp)
-      ? freezeAlt !== null && freezeAlt <= 18000
-        ? `Est. freezing alt: ${fmtEstAlt(freezeAlt)}`
-        : ''
+      ? ''
       : 'Temperature unavailable'
     : 'Observation unavailable';
 
@@ -68,7 +63,7 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
   const altSub = metar
     ? alt === null
       ? 'Altimeter unavailable'
-      : `inHg${trend(metar, reports)}`
+      : 'inHg'
     : 'Observation unavailable';
 
   const da = densityAltitude(metar);
