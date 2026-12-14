@@ -934,6 +934,11 @@ header:hover #controls,
   font-weight: 700;
 }
 
+.advisory .tfr {
+  color: #ff8a3d;
+  font-weight: 700;
+}
+
 /* Bottom reports (winds aloft, raw METAR/TAF) */
 .bottomreports {
   min-height: 0;

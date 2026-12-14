@@ -56,6 +56,7 @@ export type GeoJsonCoordinates = number[] | number[][] | number[][][] | number[]
 
 export interface GeoJsonFeature {
   type: 'Feature';
+  id?: string;
   geometry?: {
     type?: string;
     coordinates?: GeoJsonCoordinates;
@@ -74,6 +75,13 @@ export interface GeoJsonFeature {
     validTimeTo?: number | string;
     validTime?: number | string;
     forecastTime?: number | string;
+    GID?: number;
+    CNS_LOCATION_ID?: string;
+    NOTAM_KEY?: string;
+    TITLE?: string;
+    LAST_MODIFICATION_DATETIME?: string;
+    STATE?: string;
+    LEGAL?: string;
   };
 }
 
@@ -102,6 +110,7 @@ export interface WeatherCache {
   aloft?: CacheEntry<AloftData>;
   sigmet?: CacheEntry<AdvisoryFeatureCollection>;
   airmet?: CacheEntry<AdvisoryFeatureCollection>;
+  tfr?: CacheEntry<AdvisoryFeatureCollection>;
 }
 
 export interface WeatherSnapshot {

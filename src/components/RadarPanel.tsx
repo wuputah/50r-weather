@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { FormattedReport } from '~/components/RawReportsSection';
 import { ADSB_STALE_MS, AWC_URL, FIELD_LAT, FIELD_LON } from '~/config/station';
 import { useTraffic } from '~/hooks/useTraffic';
-import { getActiveSigmets, type ActiveSigmet } from '~/lib/advisories';
+import { getActiveSigmets, getActiveTfrs, type ActiveSigmet, type ActiveTfr } from '~/lib/advisories';
 import { useAircraftPhoto } from '~/lib/aircraftPhotos';
 import { lookupAircraftDescription } from '~/lib/aircraftTypes';
 import {
@@ -1279,6 +1279,7 @@ export function RadarPanel({
   }, [traffic, trafficFilter]);
 
   const activeSigmetCount = useMemo(() => getActiveSigmets(data, nowMs).length, [data, nowMs]);
+  const activeTfrCount = useMemo(() => getActiveTfrs(data, nowMs).length, [data, nowMs]);
 
   const trafficSourceLabel = traffic?.source || 'adsb.fi';
   const trafficOffline = Boolean(isTrafficView && traffic?.error && !traffic.aircraft.length);
@@ -1472,6 +1473,8 @@ export function RadarPanel({
               <StationTooltipContent hit={hoveredHit} />
             ) : hoveredHit.kind === 'aircraft' ? (
               <AircraftTooltipContent ac={hoveredHit.ac} />
+            ) : hoveredHit.kind === 'tfr' ? (
+              <TfrTooltipContent tfr={hoveredHit.tfr} />
             ) : (
               <SigmetTooltipContent sigmet={hoveredHit.sigmet} />
             ))}
@@ -1489,6 +1492,7 @@ export function RadarPanel({
             <span style={{ color: '#ffffff' }}>━ Wind</span>
             <span style={{ color: '#ff4545' }}>━ Gust</span>
             {activeSigmetCount > 0 && <span style={{ color: '#a81818' }}>━ SIGMET</span>}
+            {activeTfrCount > 0 && <span style={{ color: '#ff8a3d' }}>━ TFR</span>}
             {isTrafficView && (
               <span style={{ color: trafficOffline ? '#ffd18a' : '#5ee3ff' }}>
                 {trafficOffline ? '✈ Traffic offline' : `✈ ${visibleTrafficCount} Traffic`}
@@ -1626,6 +1630,26 @@ function SigmetTooltipContent({ sigmet }: { sigmet: ActiveSigmet }) {
             Valid {fromText ?? '—'} – {toText ?? '—'}
           </div>
         )}
+      </div>
+    </>
+  );
+}
+
+function TfrTooltipContent({ tfr }: { tfr: ActiveTfr }) {
+  const metaParts = [
+    tfr.facility ? `ARTCC ${tfr.facility}` : null,
+    tfr.state ? tfr.state : null,
+  ].filter(Boolean);
+
+  return (
+    <>
+      <div className="tiphead">
+        <b>TFR {tfr.notamId}</b>
+        {tfr.legal && <span className="typebadge">{tfr.legal}</span>}
+      </div>
+      <div className="tipaircraft">
+        {tfr.title && <div>{tfr.title}</div>}
+        {metaParts.length > 0 && <div className="tipmeta">{metaParts.join(' · ')}</div>}
       </div>
     </>
   );

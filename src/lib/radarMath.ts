@@ -5,7 +5,7 @@ import {
   RADAR_AIRPORTS,
   RADAR_METAR_RADIUS_NM,
 } from '~/config/station';
-import { getActiveSigmets, type ActiveSigmet } from '~/lib/advisories';
+import { getActiveSigmets, getActiveTfrs, type ActiveSigmet, type ActiveTfr } from '~/lib/advisories';
 import { flightCat } from '~/lib/aviation';
 import { fresh, num } from '~/lib/time';
 import {
@@ -553,6 +553,14 @@ export interface ProjectedSigmet {
   bounds: ScreenBox;
 }
 
+export interface ProjectedTfr {
+  tfr: ActiveTfr;
+  rings: Array<Array<{ x: number; y: number }>>;
+  labelX: number;
+  labelY: number;
+  bounds: ScreenBox;
+}
+
 export type HoveredRadarHit =
   | {
       kind: 'station';
@@ -571,6 +579,13 @@ export type HoveredRadarHit =
   | {
       kind: 'sigmet';
       sigmet: ActiveSigmet;
+      boxX: number;
+      boxY: number;
+      rect: DOMRect;
+    }
+  | {
+      kind: 'tfr';
+      tfr: ActiveTfr;
       boxX: number;
       boxY: number;
       rect: DOMRect;
@@ -1072,28 +1087,52 @@ export function findHoveredTarget(
     return { kind: 'station', ...stationHit };
   }
 
+  const tfrs = projectTfrs(zoom, centerLat, centerLon, rect.width, rect.height, data, weatherNowMs);
+  const tfrHit = findPolygonHit(tfrs, cursorX, cursorY);
+  if (tfrHit) {
+    return {
+      kind: 'tfr',
+      tfr: tfrHit.tfr,
+      boxX: cursorX,
+      boxY: cursorY,
+      rect,
+    };
+  }
+
   const sigmets = projectSigmets(zoom, centerLat, centerLon, rect.width, rect.height, data, weatherNowMs);
-  for (let i = sigmets.length - 1; i >= 0; i--) {
-    const ps = sigmets[i];
+  const sigmetHit = findPolygonHit(sigmets, cursorX, cursorY);
+  if (sigmetHit) {
+    return {
+      kind: 'sigmet',
+      sigmet: sigmetHit.sigmet,
+      boxX: cursorX,
+      boxY: cursorY,
+      rect,
+    };
+  }
+
+  return null;
+}
+
+function findPolygonHit<T extends { bounds: ScreenBox; rings: Array<Array<{ x: number; y: number }>> }>(
+  items: readonly T[],
+  cursorX: number,
+  cursorY: number
+): T | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
     if (
-      cursorX < ps.bounds.x1 ||
-      cursorX > ps.bounds.x2 ||
-      cursorY < ps.bounds.y1 ||
-      cursorY > ps.bounds.y2
+      cursorX < item.bounds.x1 ||
+      cursorX > item.bounds.x2 ||
+      cursorY < item.bounds.y1 ||
+      cursorY > item.bounds.y2
     ) {
       continue;
     }
-    if (ps.rings.some((ring) => pointInRing(cursorX, cursorY, ring))) {
-      return {
-        kind: 'sigmet',
-        sigmet: ps.sigmet,
-        boxX: cursorX,
-        boxY: cursorY,
-        rect,
-      };
+    if (item.rings.some((ring) => pointInRing(cursorX, cursorY, ring))) {
+      return item;
     }
   }
-
   return null;
 }
 
@@ -1115,32 +1154,42 @@ export function pointInRing(
   return inside;
 }
 
-export function projectSigmets(
+function projectPolygonItems<T extends { rings: Array<Array<[number, number]>> }>(
   zoom: number,
   centerLat: number,
   centerLon: number,
   viewportW: number,
   viewportH: number,
-  data: WeatherCache,
-  nowMs = Date.now()
-): ProjectedSigmet[] {
-  if (viewportW <= 0 || viewportH <= 0) return [];
-  const active = getActiveSigmets(data, nowMs);
-  if (!active.length) return [];
+  active: readonly T[]
+): Array<{
+  item: T;
+  rings: Array<Array<{ x: number; y: number }>>;
+  labelX: number;
+  labelY: number;
+  bounds: ScreenBox;
+}> {
+  if (viewportW <= 0 || viewportH <= 0 || !active.length) return [];
 
   const world = 256 * 2 ** zoom;
   const left = lonToWorldX(centerLon, world) - viewportW / 2;
   const top = latToWorldY(centerLat, world) - viewportH / 2;
   const margin = 20;
 
-  const projected: ProjectedSigmet[] = [];
-  for (const sigmet of active) {
+  const projected: Array<{
+    item: T;
+    rings: Array<Array<{ x: number; y: number }>>;
+    labelX: number;
+    labelY: number;
+    bounds: ScreenBox;
+  }> = [];
+
+  for (const item of active) {
     let x1 = Infinity;
     let y1 = Infinity;
     let x2 = -Infinity;
     let y2 = -Infinity;
 
-    const rings = sigmet.rings.map((ring) =>
+    const rings = item.rings.map((ring) =>
       ring.map(([lon, lat]) => {
         const x = lonToWorldX(lon, world) - left;
         const y = latToWorldY(lat, world) - top;
@@ -1156,7 +1205,6 @@ export function projectSigmets(
       continue;
     }
 
-    // Compute centroid of primary ring (ignoring duplicated closing vertex if present)
     const primary = rings[0];
     const last = primary[primary.length - 1];
     const count =
@@ -1188,7 +1236,7 @@ export function projectSigmets(
     }
 
     projected.push({
-      sigmet,
+      item,
       rings,
       labelX,
       labelY,
@@ -1197,4 +1245,54 @@ export function projectSigmets(
   }
 
   return projected;
+}
+
+export function projectSigmets(
+  zoom: number,
+  centerLat: number,
+  centerLon: number,
+  viewportW: number,
+  viewportH: number,
+  data: WeatherCache,
+  nowMs = Date.now()
+): ProjectedSigmet[] {
+  return projectPolygonItems(
+    zoom,
+    centerLat,
+    centerLon,
+    viewportW,
+    viewportH,
+    getActiveSigmets(data, nowMs)
+  ).map(({ item, rings, labelX, labelY, bounds }) => ({
+    sigmet: item,
+    rings,
+    labelX,
+    labelY,
+    bounds,
+  }));
+}
+
+export function projectTfrs(
+  zoom: number,
+  centerLat: number,
+  centerLon: number,
+  viewportW: number,
+  viewportH: number,
+  data: WeatherCache,
+  nowMs = Date.now()
+): ProjectedTfr[] {
+  return projectPolygonItems(
+    zoom,
+    centerLat,
+    centerLon,
+    viewportW,
+    viewportH,
+    getActiveTfrs(data, nowMs)
+  ).map(({ item, rings, labelX, labelY, bounds }) => ({
+    tfr: item,
+    rings,
+    labelX,
+    labelY,
+    bounds,
+  }));
 }

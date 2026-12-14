@@ -10,6 +10,7 @@ import {
   MIN_TILE_ZOOM,
   projectAircraft,
   projectSigmets,
+  projectTfrs,
   projectViewport,
   RADAR_RANGE_RINGS_NM,
   STATION_VECTOR_SCALE,
@@ -182,30 +183,25 @@ function drawTrafficLayer(
   ctx.restore();
 }
 
-function drawSigmetLayer(
+function drawPolygonLayer(
   ctx: CanvasRenderingContext2D,
-  zoom: number,
-  lat: number,
-  lon: number,
-  width: number,
-  height: number,
-  data: WeatherCache,
-  nowMs: number,
-  scale: number
+  items: ReadonlyArray<{ rings: Array<Array<{ x: number; y: number }>> }>,
+  fillStyle: string,
+  strokeStyle: string,
+  lineWidth: number
 ): void {
-  const sigmets = projectSigmets(zoom, lat, lon, width, height, data, nowMs);
-  if (!sigmets.length) return;
+  if (!items.length) return;
 
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.fillStyle = 'rgba(139, 0, 0, 0.09)';
-  ctx.strokeStyle = '#8b0000';
-  ctx.lineWidth = Math.max(1, 1.2 * scale);
+  ctx.fillStyle = fillStyle;
+  ctx.strokeStyle = strokeStyle;
+  ctx.lineWidth = lineWidth;
 
-  for (const ps of sigmets) {
+  for (const item of items) {
     ctx.beginPath();
-    for (const ring of ps.rings) {
+    for (const ring of item.rings) {
       if (ring.length < 3) continue;
       ctx.moveTo(ring[0].x, ring[0].y);
       for (let i = 1; i < ring.length; i++) {
@@ -272,8 +268,21 @@ export function drawRadarScene({
   const vectorScale = computeRadarVectorScale(width, height);
   const stationScale = vectorScale * STATION_VECTOR_SCALE;
 
-  // 0. Active SIGMET polygons (below range rings, traffic, and station markers)
-  drawSigmetLayer(ctx, zoom, lat, lon, width, height, data, nowMs, vectorScale);
+  // 0. Active SIGMET and TFR polygons (below range rings, traffic, and station markers)
+  drawPolygonLayer(
+    ctx,
+    projectSigmets(zoom, lat, lon, width, height, data, nowMs),
+    'rgba(139, 0, 0, 0.09)',
+    '#8b0000',
+    Math.max(1, 1.2 * vectorScale)
+  );
+  drawPolygonLayer(
+    ctx,
+    projectTfrs(zoom, lat, lon, width, height, data, nowMs),
+    'rgba(255, 138, 61, 0.14)',
+    '#ff8a3d',
+    Math.max(1.2, 1.4 * vectorScale)
+  );
 
   // 1. 25 / 50 / 100 NM range rings around 50R
   const home = stations.find((s) => s.id === RADAR_AIRPORTS[0].id);

@@ -76,6 +76,16 @@ interface MockScenario {
     base?: string;
     top?: string;
   }>;
+  tfrs?: Array<{
+    notamId: string;
+    legal: string;
+    title: string;
+    state?: string;
+    facility?: string;
+    centerLat: number;
+    centerLon: number;
+    radiusNm: number;
+  }>;
 }
 
 function makeGrid(hours: MockGridHour[], nowMs: number): NwsGridData {
@@ -152,6 +162,41 @@ function makeAdvisories(
               top: item.top,
               validTime: nowSec - 900,
             },
+    })),
+  };
+}
+
+function makeCircleRing(centerLat: number, centerLon: number, radiusNm: number, steps = 36): number[][] {
+  const latPad = radiusNm / 60;
+  const lonPad = radiusNm / (60 * Math.cos((centerLat * Math.PI) / 180));
+  const ring: number[][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const theta = (i / steps) * 2 * Math.PI;
+    ring.push([
+      Math.round((centerLon + lonPad * Math.cos(theta)) * 1e5) / 1e5,
+      Math.round((centerLat + latPad * Math.sin(theta)) * 1e5) / 1e5,
+    ]);
+  }
+  return ring;
+}
+
+function makeTfrs(items: NonNullable<MockScenario['tfrs']>): AdvisoryFeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: items.map((item) => ({
+      type: 'Feature',
+      id: `V_TFR_LOC.${item.notamId}`,
+      geometry: {
+        type: 'Polygon',
+        coordinates: [makeCircleRing(item.centerLat, item.centerLon, item.radiusNm)],
+      },
+      properties: {
+        NOTAM_KEY: `${item.notamId}-1-FDC-F`,
+        LEGAL: item.legal,
+        TITLE: item.title,
+        STATE: item.state ?? 'TX',
+        CNS_LOCATION_ID: item.facility ?? 'ZHU',
+      },
     })),
   };
 }
@@ -447,6 +492,73 @@ const SCENARIOS: Record<string, MockScenario> = {
     airmets: [],
   },
 
+  tfr: {
+    primary: {
+      ageMin: 4,
+      temp: 23,
+      dewp: 11,
+      altimIn: 30.08,
+      trendIn: 0.01,
+      wdir: 160,
+      wspd: 9,
+      wgst: null,
+      visib: 10,
+      wxString: '',
+      clouds: [{ cover: 'FEW', base: 5000 }],
+      fltCat: 'VFR',
+      rawOb: 'METAR KHYI 092255Z 16009KT 10SM FEW050 23/11 A3008 RMK AO2',
+    },
+    nearby: [
+      ['KAUS', 'VFR', 160, 10, null],
+      ['KBAZ', 'VFR', 150, 8, null],
+      ['KEDC', 'VFR', 170, 9, null],
+      ['KGTU', 'VFR', 160, 11, null],
+      ['KSSF', 'VFR', 150, 8, null],
+      ['KSAT', 'VFR', 150, 9, null],
+      ['KT20', 'VFR', 160, 8, null],
+      ['K3T5', 'VFR', 160, 9, null],
+      ['KGYB', 'VFR', 170, 10, null],
+    ],
+    taf:
+      'TAF KAUS 092230Z 0923/1024 16010KT P6SM FEW050\n' +
+      '  FM100500 17007KT P6SM SKC\n' +
+      '  FM101500 18009KT P6SM SCT055',
+    grid: [
+      { ceilFt: -1, visSm: 10, wdir: 160, wspd: 9, wgst: null, pop: 0, thunder: 0, tempC: 23 },
+      { ceilFt: -1, visSm: 10, wdir: 160, wspd: 9, wgst: null, pop: 0, thunder: 0, tempC: 21 },
+      { ceilFt: -1, visSm: 10, wdir: 170, wspd: 8, wgst: null, pop: 0, thunder: 0, tempC: 19 },
+      { ceilFt: -1, visSm: 10, wdir: 170, wspd: 7, wgst: null, pop: 0, thunder: 0, tempC: 18 },
+      { ceilFt: -1, visSm: 10, wdir: 170, wspd: 7, wgst: null, pop: 0, thunder: 0, tempC: 16 },
+      { ceilFt: -1, visSm: 10, wdir: 180, wspd: 8, wgst: null, pop: 0, thunder: 0, tempC: 15 },
+      { ceilFt: -1, visSm: 10, wdir: 180, wspd: 9, wgst: null, pop: 0, thunder: 0, tempC: 14 },
+    ],
+    aloft: {
+      1000: [170, 11, 21],
+      975: [180, 14, 19],
+      950: [190, 17, 17],
+      925: [200, 19, 15],
+      900: [210, 21, 12],
+      850: [230, 24, 8],
+      800: [240, 27, 4],
+      750: [250, 30, 0],
+      700: [260, 34, -4],
+    },
+    sigmets: [],
+    airmets: [],
+    tfrs: [
+      {
+        notamId: '6/1234',
+        legal: 'VIP',
+        title: 'Austin, TX, Sunday, December 13, 2026 Local',
+        state: 'TX',
+        facility: 'ZHU',
+        centerLat: 30.2672,
+        centerLon: -97.7431,
+        radiusNm: 10,
+      },
+    ],
+  },
+
   gusty: {
     primary: {
       ageMin: 5,
@@ -641,6 +753,7 @@ export function getMockWeather(name: string | null | undefined, nowMs = Date.now
     aloft: { data: makeAloft(scenario.aloft, nowMs), fetched: nowSec },
     sigmet: { data: makeAdvisories('sigmet', scenario.sigmets, nowSec), fetched: nowSec },
     airmet: { data: makeAdvisories('airmet', scenario.airmets, nowSec), fetched: nowSec },
+    tfr: { data: makeTfrs(scenario.tfrs ?? []), fetched: nowSec },
     radar: { data: { meta: { valid: radarValid } }, fetched: nowSec },
   };
 }

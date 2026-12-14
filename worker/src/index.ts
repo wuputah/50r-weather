@@ -30,6 +30,8 @@ const METAR_PRIMARY_URL = `https://aviationweather.gov/api/data/metar?ids=${PRIM
 const AWC_TAF_URL = 'https://aviationweather.gov/api/data/taf?ids=KAUS';
 const AWC_SIGMET_URL = 'https://aviationweather.gov/api/data/airsigmet?format=geojson';
 const AWC_AIRMET_URL = 'https://aviationweather.gov/api/data/gairmet?format=geojson';
+const FAA_TFR_URL =
+  'https://tfr.faa.gov/geoserver/TFR/ows?service=WFS&version=1.0.0&request=GetFeature&typeName=TFR:V_TFR_LOC&outputFormat=json';
 
 const DEFAULT_ADSB_URL = `https://opendata.adsb.fi/api/v3/lat/${FIELD_LAT}/lon/${FIELD_LON}/dist/50`;
 const MAX_POS_AGE_SEC = 60;
@@ -130,7 +132,7 @@ async function handleWeather(): Promise<Response> {
     return raw ? JSON.parse(raw) : { type: 'FeatureCollection', features: [] };
   };
 
-  const [metarRes, tafRes, sigmetRes, airmetRes] = await Promise.allSettled([
+  const [metarRes, tafRes, sigmetRes, airmetRes, tfrRes] = await Promise.allSettled([
     Promise.all([
       fetchJson(METAR_SOUTH_URL),
       fetchJson(METAR_NORTH_URL),
@@ -141,6 +143,7 @@ async function handleWeather(): Promise<Response> {
     ),
     fetchAdvisory(AWC_SIGMET_URL),
     fetchAdvisory(AWC_AIRMET_URL),
+    fetchAdvisory(FAA_TFR_URL),
   ]);
 
   const toEntry = (r: PromiseSettledResult<unknown>) =>
@@ -153,13 +156,15 @@ async function handleWeather(): Promise<Response> {
     taf: toEntry(tafRes),
     sigmet: toEntry(sigmetRes),
     airmet: toEntry(airmetRes),
+    tfr: toEntry(tfrRes),
   };
 
   const allFailed =
     metarRes.status === 'rejected' &&
     tafRes.status === 'rejected' &&
     sigmetRes.status === 'rejected' &&
-    airmetRes.status === 'rejected';
+    airmetRes.status === 'rejected' &&
+    tfrRes.status === 'rejected';
 
   return new Response(JSON.stringify(body), {
     status: allFailed ? 502 : 200,

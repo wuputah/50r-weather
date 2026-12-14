@@ -3,13 +3,13 @@ import { fresh, localTime, num, tzAbbr } from '~/lib/time';
 import type { WeatherCache } from '~/types/weather';
 
 export interface AdvisoryItem {
-  kind: 'SIGMET' | 'G-AIRMET';
+  kind: 'SIGMET' | 'G-AIRMET' | 'TFR';
   detail: string;
 }
 
 export interface AdvisoriesResult {
   items: AdvisoryItem[];
-  unknownFeeds: Array<'SIGMET' | 'G-AIRMET'>;
+  unknownFeeds: Array<'SIGMET' | 'G-AIRMET' | 'TFR'>;
 }
 
 export interface ActiveSigmet {
@@ -25,20 +25,83 @@ export interface ActiveSigmet {
   rings: Array<Array<[number, number]>>;
 }
 
+export interface ActiveTfr {
+  id: string;
+  notamId: string;
+  legal?: string;
+  title?: string;
+  state?: string;
+  facility?: string;
+  rings: Array<Array<[number, number]>>;
+}
+
 function epochSeconds(x: unknown): number {
   if (typeof x === 'number') return x;
   if (typeof x === 'string') return Date.parse(x) / 1000;
   return NaN;
 }
 
+function extractPolygons(g: { type?: string; coordinates?: unknown } | null | undefined): number[][][][] | null {
+  if (g?.type === 'Polygon') return [g.coordinates as number[][][]];
+  if (g?.type === 'MultiPolygon') return g.coordinates as number[][][][];
+  return null;
+}
+
+function extractRings(polys: number[][][][]): { rings: Array<Array<[number, number]>>; hasInvalid: boolean } {
+  const rings: Array<Array<[number, number]>> = [];
+  let hasInvalid = false;
+  for (const poly of polys) {
+    const ring = poly?.[0];
+    if (
+      Array.isArray(ring) &&
+      ring.length >= 3 &&
+      ring.every((p) => Array.isArray(p) && num(p[0]) && num(p[1]))
+    ) {
+      rings.push(ring.map((p) => [p[0], p[1]] as [number, number]));
+    } else {
+      hasInvalid = true;
+    }
+  }
+  return { rings, hasInvalid };
+}
+
+function isRingsNearField(rings: Array<Array<[number, number]>>, cosLat: number, radiusNm = 50): boolean {
+  for (const ring of rings) {
+    const pts = ring.map((p) => [(p[0] - FIELD_LON) * 60 * cosLat, (p[1] - FIELD_LAT) * 60]);
+    let inside = false;
+    let dist = Infinity;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [x, y] = pts[i];
+      const [u, v] = pts[j];
+      if ((y > 0) !== (v > 0) && 0 < ((u - x) * -y) / (v - y) + x) inside = !inside;
+      const dx = u - x;
+      const dy = v - y;
+      const q = Math.max(0, Math.min(1, -(x * dx + y * dy) / (dx * dx + dy * dy || 1)));
+      dist = Math.min(dist, Math.hypot(x + q * dx, y + q * dy));
+    }
+    if (inside || dist <= radiusNm) return true;
+  }
+  return false;
+}
+
+function parseTfrNotamId(id: unknown, notamKey: unknown): string {
+  if (typeof notamKey === 'string' && notamKey.trim()) {
+    return notamKey.trim().split('-')[0];
+  }
+  if (typeof id === 'string' && id.trim()) {
+    return id.trim().replace(/^V_TFR_LOC\./, '');
+  }
+  return 'TFR';
+}
+
 export function getAdvisories(data: WeatherCache, nowMs = Date.now()): AdvisoriesResult {
   const items: AdvisoryItem[] = [];
   const seen = new Set<string>();
-  const unknown: Array<'sigmet' | 'airmet'> = [];
+  const unknown: Array<'sigmet' | 'airmet' | 'tfr'> = [];
   const now = nowMs / 1000;
   const cosLat = Math.cos((FIELD_LAT * Math.PI) / 180);
 
-  for (const k of ['sigmet', 'airmet'] as const) {
+  for (const k of ['sigmet', 'airmet', 'tfr'] as const) {
     const a = fresh(data, k, 900, nowMs);
     if (data[k]?.error) unknown.push(k);
     if (!a || a.type !== 'FeatureCollection' || !Array.isArray(a.features)) {
@@ -49,12 +112,7 @@ export function getAdvisories(data: WeatherCache, nowMs = Date.now()): Advisorie
     for (const f of a.features) {
       const r = f.properties || {};
       const g = f.geometry;
-      const polys =
-        g?.type === 'Polygon'
-          ? [g.coordinates as number[][][]]
-          : g?.type === 'MultiPolygon'
-            ? (g.coordinates as number[][][][])
-            : null;
+      const polys = extractPolygons(g);
 
       if (!polys) {
         if (
@@ -68,33 +126,22 @@ export function getAdvisories(data: WeatherCache, nowMs = Date.now()): Advisorie
         continue;
       }
 
-      let near = false;
-      for (const poly of polys) {
-        const ring = poly?.[0];
-        if (
-          !Array.isArray(ring) ||
-          ring.length < 3 ||
-          !ring.every((p) => Array.isArray(p) && num(p[0]) && num(p[1]))
-        ) {
-          unknown.push(k);
-          continue;
-        }
+      const { rings, hasInvalid } = extractRings(polys);
+      if (hasInvalid) unknown.push(k);
+      if (!rings.length || !isRingsNearField(rings, cosLat, 50)) continue;
 
-        const pts = ring.map((p) => [(p[0] - FIELD_LON) * 60 * cosLat, (p[1] - FIELD_LAT) * 60]);
-        let inside = false;
-        let dist = Infinity;
-        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-          const [x, y] = pts[i];
-          const [u, v] = pts[j];
-          if ((y > 0) !== (v > 0) && 0 < ((u - x) * -y) / (v - y) + x) inside = !inside;
-          const dx = u - x;
-          const dy = v - y;
-          const q = Math.max(0, Math.min(1, -(x * dx + y * dy) / (dx * dx + dy * dy || 1)));
-          dist = Math.min(dist, Math.hypot(x + q * dx, y + q * dy));
+      if (k === 'tfr') {
+        const notamId = parseTfrNotamId(f.id, r.NOTAM_KEY);
+        const legal = typeof r.LEGAL === 'string' && r.LEGAL.trim() ? r.LEGAL.trim() : undefined;
+        const title = typeof r.TITLE === 'string' && r.TITLE.trim() ? r.TITLE.trim() : undefined;
+        const detail = [notamId, legal, title].filter(Boolean).join(' · ') || 'Temporary Flight Restriction';
+        const key = `TFR · ${detail}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          items.push({ kind: 'TFR', detail });
         }
-        if (inside || dist <= 50) near = true;
+        continue;
       }
-      if (!near) continue;
 
       const start = epochSeconds(r.validTimeFrom ?? r.validTime ?? r.forecastTime);
       const end = epochSeconds(r.validTimeTo);
@@ -124,7 +171,12 @@ export function getAdvisories(data: WeatherCache, nowMs = Date.now()): Advisorie
     }
   }
 
-  const unknownFeeds = [...new Set(unknown)].map((k) => (k === 'airmet' ? 'G-AIRMET' : 'SIGMET'));
+  const feedLabel: Record<'sigmet' | 'airmet' | 'tfr', 'SIGMET' | 'G-AIRMET' | 'TFR'> = {
+    sigmet: 'SIGMET',
+    airmet: 'G-AIRMET',
+    tfr: 'TFR',
+  };
+  const unknownFeeds = [...new Set(unknown)].map((k) => feedLabel[k]);
   return { items, unknownFeeds };
 }
 
@@ -222,6 +274,51 @@ export function getActiveSigmets(data: WeatherCache, nowMs = Date.now()): Active
       validFromSec: num(start) ? start : undefined,
       validToSec: num(end) ? end : undefined,
       isConvective,
+      rings,
+    });
+  }
+
+  return result;
+}
+
+export function getActiveTfrs(data: WeatherCache, nowMs = Date.now()): ActiveTfr[] {
+  const fc = fresh(data, 'tfr', 900, nowMs);
+  if (!fc || fc.type !== 'FeatureCollection' || !Array.isArray(fc.features)) {
+    return [];
+  }
+
+  const result: ActiveTfr[] = [];
+  const seen = new Set<string>();
+
+  for (const f of fc.features) {
+    const r = f.properties || {};
+    const polys = extractPolygons(f.geometry);
+    if (!polys) continue;
+
+    const { rings } = extractRings(polys);
+    if (!rings.length) continue;
+
+    const notamId = parseTfrNotamId(f.id, r.NOTAM_KEY);
+    const legal = typeof r.LEGAL === 'string' && r.LEGAL.trim() ? r.LEGAL.trim() : undefined;
+    const title = typeof r.TITLE === 'string' && r.TITLE.trim() ? r.TITLE.trim() : undefined;
+    const state = typeof r.STATE === 'string' && r.STATE.trim() ? r.STATE.trim() : undefined;
+    const facility =
+      typeof r.CNS_LOCATION_ID === 'string' && r.CNS_LOCATION_ID.trim()
+        ? r.CNS_LOCATION_ID.trim()
+        : undefined;
+
+    const firstPt = rings[0][0];
+    const id = `${notamId}|${firstPt[0].toFixed(3)},${firstPt[1].toFixed(3)}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    result.push({
+      id,
+      notamId,
+      legal,
+      title,
+      state,
+      facility,
       rings,
     });
   }

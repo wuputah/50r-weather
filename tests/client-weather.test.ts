@@ -3,10 +3,14 @@ import { CLIENT_FEEDS, fetchClientFeed } from '~/lib/clientWeather';
 import { AVIATION_FEEDS, mergeMetarObservations } from '~/server/weatherCache';
 
 describe('server vs client feed split', () => {
-  it('keeps only aviationweather.gov endpoints on the server', () => {
-    expect(Object.keys(AVIATION_FEEDS).sort()).toEqual(['airmet', 'metar', 'sigmet', 'taf']);
-    for (const spec of Object.values(AVIATION_FEEDS)) {
-      expect(spec.url).toMatch(/^https:\/\/aviationweather\.gov\//);
+  it('keeps non-CORS aviationweather.gov and FAA TFR endpoints on the server', () => {
+    expect(Object.keys(AVIATION_FEEDS).sort()).toEqual(['airmet', 'metar', 'sigmet', 'taf', 'tfr']);
+    for (const [key, spec] of Object.entries(AVIATION_FEEDS)) {
+      if (key === 'tfr') {
+        expect(spec.url).toMatch(/^https:\/\/tfr\.faa\.gov\//);
+      } else {
+        expect(spec.url).toMatch(/^https:\/\/aviationweather\.gov\//);
+      }
     }
   });
 

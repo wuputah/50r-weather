@@ -8,7 +8,7 @@ import {
 import { distanceNm } from '~/lib/radarMath';
 import type { AdvisoryFeatureCollection, MetarObservation, WeatherCache } from '~/types/weather';
 
-export type ServerFeedKey = 'metar' | 'taf' | 'sigmet' | 'airmet';
+export type ServerFeedKey = 'metar' | 'taf' | 'sigmet' | 'airmet' | 'tfr';
 
 export interface FeedSpec {
   url: string;
@@ -56,6 +56,11 @@ export const AVIATION_FEEDS: Record<ServerFeedKey, FeedSpec> = {
   },
   airmet: {
     url: 'https://aviationweather.gov/api/data/gairmet?format=geojson',
+    intervalMs: 300_000,
+    timeoutMs: 20_000,
+  },
+  tfr: {
+    url: 'https://tfr.faa.gov/geoserver/TFR/ows?service=WFS&version=1.0.0&request=GetFeature&typeName=TFR:V_TFR_LOC&outputFormat=json',
     intervalMs: 300_000,
     timeoutMs: 20_000,
   },
@@ -201,14 +206,15 @@ async function fetchServerFeed(
   }
 
   let data: unknown;
-  if ((key === 'airmet' || key === 'sigmet') && res.status === 204) {
+  const isAdvisoryFeed = key === 'airmet' || key === 'sigmet' || key === 'tfr';
+  if (isAdvisoryFeed && res.status === 204) {
     data = { type: 'FeatureCollection', features: [] };
   } else {
     const raw = await res.text();
     data = raw ? JSON.parse(raw) : [];
   }
 
-  if ((key === 'airmet' || key === 'sigmet') && !isAdvisoryFeatureCollection(data)) {
+  if (isAdvisoryFeed && !isAdvisoryFeatureCollection(data)) {
     throw new Error('Invalid advisory GeoJSON');
   }
 
@@ -257,7 +263,14 @@ async function pollOne(key: ServerFeedKey, spec: FeedSpec): Promise<void> {
 
 export function ensureWeatherPollerStarted(): void {
   const rt = getRuntime();
-  if (rt.started) return;
+  if (rt.started) {
+    for (const [key, spec] of Object.entries(AVIATION_FEEDS) as Array<[ServerFeedKey, FeedSpec]>) {
+      if (!rt.timers.has(key) && !(key in rt.cache)) {
+        void pollOne(key, spec);
+      }
+    }
+    return;
+  }
   if (rt.abortController.signal.aborted) {
     rt.abortController = new AbortController();
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { getActiveSigmets, getAdvisories } from '~/lib/advisories';
+import { getActiveSigmets, getActiveTfrs, getAdvisories } from '~/lib/advisories';
 import { getMockWeather } from '~/lib/mock';
-import { buildBarbFeathers, pointInRing, projectMap, projectSigmets } from '~/lib/radarMath';
+import { buildBarbFeathers, pointInRing, projectMap, projectSigmets, projectTfrs } from '~/lib/radarMath';
 import { normalizeRokuInput } from '~/server/rokuScheduler';
 import type { WeatherCache } from '~/types/weather';
 
@@ -78,6 +78,10 @@ describe('50 NM aviation advisories', () => {
           ],
         },
       },
+      tfr: {
+        fetched: nowSec,
+        data: { type: 'FeatureCollection', features: [] },
+      },
     };
 
     const res = getAdvisories(cache, nowMs);
@@ -92,9 +96,98 @@ describe('50 NM aviation advisories', () => {
     const cache: WeatherCache = {
       sigmet: { fetched: 0, error: 'timeout' },
       airmet: { fetched: nowMs / 1000, data: { type: 'FeatureCollection', features: [] } },
+      tfr: { fetched: nowMs / 1000, data: { type: 'FeatureCollection', features: [] } },
     };
     const res = getAdvisories(cache, nowMs);
     expect(res.unknownFeeds).toEqual(['SIGMET']);
+  });
+
+  it('includes TFRs within 50 NM and excludes distant TFRs from advisories', () => {
+    const nowMs = 1_700_000_000_000;
+    const nowSec = nowMs / 1000;
+    const cache: WeatherCache = {
+      sigmet: { fetched: nowSec, data: { type: 'FeatureCollection', features: [] } },
+      airmet: { fetched: nowSec, data: { type: 'FeatureCollection', features: [] } },
+      tfr: {
+        fetched: nowSec,
+        data: {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              id: 'V_TFR_LOC.6/1234',
+              geometry: {
+                type: 'Polygon',
+                coordinates: [
+                  [
+                    [-97.75, 30.2],
+                    [-97.65, 30.2],
+                    [-97.65, 30.3],
+                    [-97.75, 30.3],
+                    [-97.75, 30.2],
+                  ],
+                ],
+              },
+              properties: {
+                NOTAM_KEY: '6/1234-1-FDC-F',
+                LEGAL: 'VIP',
+                TITLE: 'Austin, TX, Sunday, December 13, 2026 Local',
+                STATE: 'TX',
+                CNS_LOCATION_ID: 'ZHU',
+              },
+            },
+            {
+              type: 'Feature',
+              id: 'V_TFR_LOC.6/9999',
+              geometry: {
+                type: 'Polygon',
+                coordinates: [
+                  [
+                    [-96.9, 32.8],
+                    [-96.8, 32.8],
+                    [-96.8, 32.9],
+                    [-96.9, 32.9],
+                    [-96.9, 32.8],
+                  ],
+                ],
+              },
+              properties: {
+                NOTAM_KEY: '6/9999-1-FDC-F',
+                LEGAL: 'SECURITY',
+                TITLE: 'Dallas, TX',
+                STATE: 'TX',
+                CNS_LOCATION_ID: 'ZFW',
+              },
+            },
+          ],
+        },
+      },
+    };
+
+    const res = getAdvisories(cache, nowMs);
+    expect(res.unknownFeeds).toEqual([]);
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0]).toEqual({
+      kind: 'TFR',
+      detail: '6/1234 · VIP · Austin, TX, Sunday, December 13, 2026 Local',
+    });
+
+    const active = getActiveTfrs(cache, nowMs);
+    expect(active).toHaveLength(2);
+    const projectedNear = projectTfrs(8, 29.8503, -97.6724, 600, 480, cache, nowMs);
+    expect(projectedNear.map((p) => p.tfr.notamId)).toContain('6/1234');
+    const farProjected = projectTfrs(8, 45.0, -70.0, 600, 480, cache, nowMs);
+    expect(farProjected).toHaveLength(0);
+  });
+
+  it('provides a tfr mock scenario with an active Austin TFR', () => {
+    const nowMs = 1_700_000_000_000;
+    const tfrMock = getMockWeather('tfr', nowMs)!;
+    expect(tfrMock).toBeTruthy();
+    const adv = getAdvisories(tfrMock, nowMs);
+    expect(adv.unknownFeeds).toEqual([]);
+    expect(adv.items.some((item) => item.kind === 'TFR' && item.detail.includes('6/1234'))).toBe(true);
+    expect(getActiveTfrs(tfrMock, nowMs)).toHaveLength(1);
   });
 });
 

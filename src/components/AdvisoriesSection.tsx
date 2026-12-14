@@ -18,7 +18,14 @@ export function AdvisoriesSection({ data, nowMs }: AdvisoriesSectionProps) {
         {items.map((item, idx) => (
           <span key={`${item.kind}-${item.detail}-${idx}`}>
             {idx > 0 && ' • '}
-            {item.kind === 'SIGMET' ? <span className="sigmet">SIGMET</span> : item.kind} · {item.detail}
+            {item.kind === 'SIGMET' ? (
+              <span className="sigmet">SIGMET</span>
+            ) : item.kind === 'TFR' ? (
+              <span className="tfr">TFR</span>
+            ) : (
+              item.kind
+            )}{' '}
+            · {item.detail}
           </span>
         ))}
         {unknownFeeds.length > 0 && (
