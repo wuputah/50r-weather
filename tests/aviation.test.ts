@@ -10,6 +10,7 @@ import {
   crosswindColor,
   densityAltitude,
   flightCat,
+  forecastBestRunway,
   forecastRowsFromColumns,
   formatWindReadout,
   freezingAltitude,
@@ -229,11 +230,22 @@ describe('NWS forecast, GFS winds aloft, weather decode, solar', () => {
 
     const rows = buildForecastModel(cache, nowMs);
     expect(rows).not.toBeNull();
-    expect(rows![1].cells[0]).toEqual({ text: 'None', className: 'vfr' });
-    expect(rows![4].cells[0]).toEqual({ text: '10G20', className: undefined });
-    expect(rows![5].cells[0]).toEqual({ text: '50%', className: 'precip' });
-    expect(rows![6].cells[0]).toEqual({ text: '25%', className: 'thunder' });
-    expect(rows![8].cells[0]).toEqual({ text: 'VFR', className: 'vfr' });
+    expect(rows![1].cells[0]).toEqual({ text: 'VFR', className: 'vfr' });
+    expect(rows![2].cells[0]).toEqual({ text: 'None', className: 'vfr' });
+    expect(rows![5].cells[0]).toEqual({ text: '10G20', className: undefined });
+    expect(rows![6].cells[0]).toEqual({ text: '18', className: undefined });
+    expect(rows![7].cells[0]).toEqual({ text: '50%', className: 'precip' });
+    expect(rows![8].cells[0]).toEqual({ text: '25%', className: 'thunder' });
+  });
+
+  it('picks forecast best runway (18, 36, Calm, or Neither)', () => {
+    expect(forecastBestRunway(180, 12)).toBe('18');
+    expect(forecastBestRunway(360, 10)).toBe('36');
+    expect(forecastBestRunway(180, 0)).toBe('Calm');
+    expect(forecastBestRunway(null, 0)).toBe('Calm');
+    expect(forecastBestRunway(92, 10)).toBe('Neither');
+    expect(forecastBestRunway(272, 10)).toBe('Neither');
+    expect(forecastBestRunway(null, 10)).toBe('—');
   });
 
   it('loads 7 hours of forecast so top-of-hour rollover already has the next 6th hour', () => {
@@ -270,7 +282,7 @@ describe('NWS forecast, GFS winds aloft, weather decode, solar', () => {
     const rolledRows = forecastRowsFromColumns(loaded, nextWholeHourMs(topOfHourMs));
     expect(rolledRows).not.toBeNull();
     expect(rolledRows![0].cells).toHaveLength(6);
-    expect(rolledRows![1].cells[5]).toEqual({ text: 'None', className: 'vfr' });
+    expect(rolledRows![2].cells[5]).toEqual({ text: 'None', className: 'vfr' });
 
     // All mock scenarios also supply 7 hours so top-of-hour rollover stays populated
     for (const scenario of ['lifr', 'ifr', 'mvfr', 'gusty', 'storm'] as const) {
@@ -278,7 +290,7 @@ describe('NWS forecast, GFS winds aloft, weather decode, solar', () => {
       const mockLoaded = loadForecastColumns(mockCache, fetchNowMs);
       expect(mockLoaded).toHaveLength(7);
       const mockRolled = forecastRowsFromColumns(mockLoaded, nextWholeHourMs(topOfHourMs));
-      expect(mockRolled?.[8].cells[5].text).not.toBe('—');
+      expect(mockRolled?.[1].cells[5].text).not.toBe('—');
     }
   });
 

@@ -457,6 +457,23 @@ export interface ForecastColumn {
   cells: ForecastCell[];
 }
 
+export function forecastBestRunway(
+  windDirTrue: number | null | undefined,
+  windKt: number | null | undefined
+): string {
+  if (windKt === 0) return 'Calm';
+  if (!num(windKt) || !num(windDirTrue)) return '—';
+  const hw18 = Math.round(
+    windKt * Math.cos(((windDirTrue - RUNWAY_ENDS[0].headingTrue) * Math.PI) / 180)
+  );
+  if (hw18 >= 2) return String(RUNWAY_ENDS[0].rwy);
+  const hw36 = Math.round(
+    windKt * Math.cos(((windDirTrue - RUNWAY_ENDS[1].headingTrue) * Math.PI) / 180)
+  );
+  if (hw36 >= 2) return String(RUNWAY_ENDS[1].rwy);
+  return 'Neither';
+}
+
 export function loadForecastColumns(
   data: WeatherCache,
   nowMs = Date.now(),
@@ -512,6 +529,7 @@ export function loadForecastColumns(
       zoneAbbr: tzAbbr(t),
       cells: [
         { text: localTime(t) },
+        { text: fc ? fc.toUpperCase() : '—', className: fc },
         {
           text: noCeiling ? 'None' : num(cf) ? `${Math.round(cf / 100) * 100} ft` : '—',
           className: cc,
@@ -519,10 +537,10 @@ export function loadForecastColumns(
         { text: num(vs) ? vs.toFixed(1) : '—', className: vc },
         { text: windDir },
         { text: windSpeed },
+        { text: forecastBestRunway(num(dir) ? dir : null, windKt) },
         { text: fmt(pop, '%'), className: num(pop) && pop >= 40 ? 'precip' : '' },
         { text: fmt(th, '%'), className: num(th) && th >= 20 ? 'thunder' : '' },
         { text: fmt(temp, '°C') },
-        { text: fc ? fc.toUpperCase() : '—', className: fc },
       ],
     };
   });
@@ -542,14 +560,15 @@ export function forecastRowsFromColumns(
   const zoneLabel = [...new Set(visible.map((col) => col.zoneAbbr))].join('/');
   const labels = [
     zoneLabel,
+    'Category',
     'Ceiling AGL',
     'Visibility SM',
     'Wind dir (true)',
     'Wind speed (kt)',
+    'Best runway',
     'Precip %',
     'Thunder %',
     'Temp °C',
-    'Category',
   ];
 
   return labels.map((label, j) => ({
