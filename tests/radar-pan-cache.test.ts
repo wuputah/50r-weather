@@ -109,11 +109,11 @@ describe('radar Mercator pan & zoom math', () => {
     expect(home?.y).toBeCloseTo(300, 5);
   });
 
-  it('scales default zoom to viewport size so the 100 NM ring fits cleanly on radar and 50 NM on traffic', () => {
+  it('scales default zoom to viewport size so the 100 NM ring fits cleanly on radar and 25 NM on traffic', () => {
     expect(DEFAULT_RING_RADIUS_NM).toBe(100);
-    expect(DEFAULT_TRAFFIC_RING_RADIUS_NM).toBe(50);
+    expect(DEFAULT_TRAFFIC_RING_RADIUS_NM).toBe(25);
     expect(getDefaultRingRadiusNm('radar')).toBe(100);
-    expect(getDefaultRingRadiusNm('traffic')).toBe(50);
+    expect(getDefaultRingRadiusNm('traffic')).toBe(25);
     expect(RADAR_RANGE_RINGS_NM).toEqual([25, 50, 100]);
 
     const smallZ = computeDefaultRadarZoom(480, 320, 29.8503);
@@ -135,7 +135,7 @@ describe('radar Mercator pan & zoom math', () => {
       expect(ringDiameterPx).toBeLessThan(Math.min(w, h));
 
       const trafficZ = computeDefaultRadarZoom(w, h, 29.8503, getDefaultRingRadiusNm('traffic'));
-      expect(trafficZ).toBeCloseTo(z + 1, 5);
+      expect(trafficZ).toBeCloseTo(z + 2, 5);
       const trafficWorld = 256 * 2 ** trafficZ;
       const trafficRingDiameterPx =
         (DEFAULT_TRAFFIC_RING_RADIUS_NM * 2 * trafficWorld) /

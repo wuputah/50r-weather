@@ -33,7 +33,7 @@ const AWC_AIRMET_URL = 'https://aviationweather.gov/api/data/gairmet?format=geoj
 const FAA_TFR_URL =
   'https://tfr.faa.gov/geoserver/TFR/ows?service=WFS&version=1.0.0&request=GetFeature&typeName=TFR:V_TFR_LOC&outputFormat=json';
 
-const DEFAULT_ADSB_URL = `https://opendata.adsb.fi/api/v3/lat/${FIELD_LAT}/lon/${FIELD_LON}/dist/50`;
+const DEFAULT_ADSB_URL = `https://opendata.adsb.fi/api/v3/lat/${FIELD_LAT}/lon/${FIELD_LON}/dist/30`;
 const MAX_POS_AGE_SEC = 60;
 
 const CORS_HEADERS: Record<string, string> = {

@@ -245,7 +245,7 @@ const CAT_COLORS: Partial<Record<FlightCategory, string>> = {
 export const DEFAULT_RADAR_ZOOM = 8;
 export const RADAR_RANGE_RINGS_NM = [25, 50, 100] as const;
 export const DEFAULT_RING_RADIUS_NM = 100;
-export const DEFAULT_TRAFFIC_RING_RADIUS_NM = 50;
+export const DEFAULT_TRAFFIC_RING_RADIUS_NM = 25;
 export const DEFAULT_RING_FILL_RATIO = 0.84;
 
 export type MapLayerMode = 'radar' | 'traffic';

@@ -142,6 +142,7 @@ export function RadarPanel({
   const [trafficFilter, setTrafficFilter] = useState<TrafficFilterMode>('low');
   const [stampText, setStampText] = useState('Loading radar…');
   const [hoveredHit, setHoveredHit] = useState<HoveredRadarHit | null>(null);
+  const pinnedHitRef = useRef(false);
 
   const traffic = useTraffic({
     enabled: true,
@@ -236,6 +237,7 @@ export function RadarPanel({
   }, []);
 
   const clearHoveredHit = useCallback(() => {
+    pinnedHitRef.current = false;
     setHoveredHit((prev) => (prev === null ? prev : null));
   }, []);
 
@@ -809,7 +811,7 @@ export function RadarPanel({
     }
   }, [activeLayer]);
 
-  // Adjust auto-fit zoom between 100 NM (radar) and 50 NM (traffic) on layer switch
+  // Adjust auto-fit zoom between 100 NM (radar) and 25 NM (traffic) on layer switch
   useEffect(() => {
     if (awcMode) return;
     const prev = prevLayerRef.current;
@@ -949,6 +951,12 @@ export function RadarPanel({
     const onActivity = () => {
       lastActivityRef.current = Date.now();
     };
+    const onGlobalPointerDown = (e: PointerEvent) => {
+      lastActivityRef.current = Date.now();
+      if (pinnedHitRef.current && boxRef.current && !boxRef.current.contains(e.target as Node)) {
+        clearHoveredHit();
+      }
+    };
     const onBlur = () => {
       setTimeout(() => {
         if (awcModeRef.current && document.activeElement?.tagName === 'IFRAME') {
@@ -958,7 +966,7 @@ export function RadarPanel({
     };
 
     document.addEventListener('pointermove', onActivity);
-    document.addEventListener('pointerdown', onActivity);
+    document.addEventListener('pointerdown', onGlobalPointerDown);
     document.addEventListener('wheel', onActivity, { passive: true });
     document.addEventListener('keydown', onActivity);
     window.addEventListener('blur', onBlur);
@@ -1000,13 +1008,13 @@ export function RadarPanel({
 
     return () => {
       document.removeEventListener('pointermove', onActivity);
-      document.removeEventListener('pointerdown', onActivity);
+      document.removeEventListener('pointerdown', onGlobalPointerDown);
       document.removeEventListener('wheel', onActivity);
       document.removeEventListener('keydown', onActivity);
       window.removeEventListener('blur', onBlur);
       clearInterval(idleTimer);
     };
-  }, [scheduleDraw, stopCameraAnim, syncTiles, updateStamp]);
+  }, [clearHoveredHit, scheduleDraw, stopCameraAnim, syncTiles, updateStamp]);
 
   // Clamp tooltip inside #radarbox bounds (and re-clamp if async photo resizes it)
   useLayoutEffect(() => {
@@ -1091,7 +1099,8 @@ export function RadarPanel({
         const dx = x - prev.x;
         const dy = y - prev.y;
         dragDistanceRef.current += Math.hypot(dx, dy);
-        if (dragDistanceRef.current >= 4) wasDraggedRef.current = true;
+        const dragThreshold = e.pointerType === 'mouse' ? 4 : 10;
+        if (dragDistanceRef.current >= dragThreshold) wasDraggedRef.current = true;
         pointersRef.current.set(e.pointerId, { x, y });
 
         const cam = cameraRef.current;
@@ -1203,6 +1212,7 @@ export function RadarPanel({
         }
       } else if (!cancelled && !wasDraggedRef.current) {
         const hit = findHitAtPoint(rb, e.clientX, e.clientY);
+        pinnedHitRef.current = e.pointerType !== 'mouse' && Boolean(hit);
         rb.style.cursor = hit ? 'pointer' : '';
         updateHoveredHit(hit);
       }
@@ -1213,8 +1223,9 @@ export function RadarPanel({
     }
   };
 
-  const handlePointerLeave = () => {
+  const handlePointerLeave = (e: React.PointerEvent<HTMLDivElement>) => {
     if (pointersRef.current.size > 0) return;
+    if (e.pointerType !== 'mouse' || pinnedHitRef.current) return;
     if (boxRef.current) boxRef.current.style.cursor = '';
     clearHoveredHit();
   };
