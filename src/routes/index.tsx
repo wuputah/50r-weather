@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useServerFn } from '@tanstack/react-start';
-import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AdvisoriesSection } from '~/components/AdvisoriesSection';
 import { ForecastSection } from '~/components/ForecastSection';
 import { HeaderBar } from '~/components/HeaderBar';
@@ -42,6 +42,7 @@ function DashboardPage() {
   const [expanded, setExpanded] = useState(false);
 
   const burnIn = useBurnIn();
+  const lastWeatherFetchMsRef = useRef(0);
   const mockData = getMockWeather(mock, nowMs);
   const isMock = Boolean(mockData);
 
@@ -60,49 +61,106 @@ function DashboardPage() {
     return () => clearInterval(id);
   }, []);
 
-  // Poll server AviationWeather.gov cache every 30s (or refresh mock timestamps)
+  // Poll server AviationWeather.gov cache every 30s (only while awake and visible)
   useEffect(() => {
+    if (burnIn.sleepActive) return;
+
     let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
+
+    const scheduleNext = (delayMs: number) => {
+      if (!active) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void refresh();
+      }, delayMs);
+    };
 
     const refresh = async () => {
+      if (!active) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+
       const currentMs = Date.now();
       if (getMockWeather(mock, currentMs)) {
+        lastWeatherFetchMsRef.current = currentMs;
         if (active) setNowMs(currentMs);
+        scheduleNext(WEATHER_POLL_INTERVAL_MS);
         return;
       }
+
+      controller?.abort();
+      const ac = new AbortController();
+      controller = ac;
+
       try {
         if (API_BASE) {
           const res = await fetch(`${API_BASE}/api/weather`, {
             headers: { Accept: 'application/json' },
+            signal: ac.signal,
           });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const cache = (await res.json()) as WeatherCache;
           if (active) {
+            const fetchedAt = Date.now();
+            lastWeatherFetchMsRef.current = fetchedAt;
             setServerCache(cache);
-            setNowMs(Date.now());
+            setNowMs(fetchedAt);
           }
         } else {
           const snap = await fetchSnapshot();
           if (active) {
+            lastWeatherFetchMsRef.current = Date.now();
             setServerCache(snap.cache);
             setNowMs(snap.nowMs);
           }
         }
       } catch {
+        if (!active || ac.signal.aborted) return;
         // Keep last good snapshot on transient failure
+      }
+
+      if (active && !ac.signal.aborted) {
+        scheduleNext(WEATHER_POLL_INTERVAL_MS);
       }
     };
 
-    void refresh();
-    const id = setInterval(() => {
+    const onVisibilityChange = () => {
+      if (!document.hidden && active) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        const elapsed = Date.now() - lastWeatherFetchMsRef.current;
+        if (elapsed >= WEATHER_POLL_INTERVAL_MS) {
+          void refresh();
+        } else {
+          scheduleNext(WEATHER_POLL_INTERVAL_MS - elapsed);
+        }
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+
+    const elapsed = Date.now() - lastWeatherFetchMsRef.current;
+    if (elapsed >= WEATHER_POLL_INTERVAL_MS) {
       void refresh();
-    }, WEATHER_POLL_INTERVAL_MS);
+    } else {
+      scheduleNext(WEATHER_POLL_INTERVAL_MS - elapsed);
+    }
 
     return () => {
       active = false;
-      clearInterval(id);
+      controller?.abort();
+      if (timer) clearTimeout(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
     };
-  }, [fetchSnapshot, mock]);
+  }, [burnIn.sleepActive, fetchSnapshot, mock]);
 
   // Toggle body.radarfull and collapse expanded radar after 5 minutes of inactivity
   useEffect(() => {

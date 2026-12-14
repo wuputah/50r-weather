@@ -35,7 +35,7 @@ import type { WeatherCache } from '~/types/weather';
 const IDLE_RESET_TIMEOUT_MS = 5 * 60 * 1000;
 const RADAR_STALE_MS = 5_400_000;
 const RADAR_TRAFFIC_CYCLE_MS = 30_000;
-const TRAFFIC_PREFETCH_MS = 6_000;
+const TRAFFIC_PREFETCH_MS = 1_500; // Catch the 1s-remaining tick despite setInterval jitter
 const ZOOM_TWEEN_MS = 180;
 const HOME_TWEEN_MS = 240;
 const INERTIA_TAU_MS = 140;
