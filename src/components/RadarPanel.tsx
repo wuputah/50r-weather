@@ -3,6 +3,7 @@ import { FormattedReport } from '~/components/RawReportsSection';
 import { ADSB_STALE_MS, AWC_URL, FIELD_LAT, FIELD_LON } from '~/config/station';
 import { useTraffic } from '~/hooks/useTraffic';
 import { getActiveSigmets, type ActiveSigmet } from '~/lib/advisories';
+import { lookupAircraftDescription } from '~/lib/aircraftTypes';
 import {
   chooseTileZoom,
   clampRadarCenter,
@@ -1504,6 +1505,7 @@ function AircraftTooltipContent({ ac }: { ac: TrafficAircraft }) {
   const trackText = ac.trackDeg !== null ? `${String(Math.round(ac.trackDeg)).padStart(3, '0')}°` : '—';
   const vertText = formatVerticalRate(ac.vertRateFpm);
   const ageSec = Math.round(ac.seenPosSec);
+  const description = ac.description || lookupAircraftDescription(ac.typeCode);
 
   return (
     <>
@@ -1524,7 +1526,7 @@ function AircraftTooltipContent({ ac }: { ac: TrafficAircraft }) {
           GS {gsText} · Track {trackText}
           {ac.squawk ? ` · Sqwk ${ac.squawk}` : ''}
         </div>
-        {ac.description && <div className="tipmeta">{ac.description}</div>}
+        {description && <div className="tipmeta">{description}</div>}
       </div>
     </>
   );

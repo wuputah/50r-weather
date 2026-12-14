@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADSB_DEFAULT_API_URL, ADSB_STALE_MS } from '~/config/station';
+import { lookupAircraftDescription } from '~/lib/aircraftTypes';
 import { boxesOverlap, layoutTrafficLabels, projectAircraft } from '~/lib/radarMath';
 import {
   extrapolateAircraftPosition,
@@ -315,5 +316,13 @@ describe('server traffic cache & adsb.fi rate-limit safety', () => {
     expect(mockFetch).toHaveBeenCalledTimes(3);
     expect(expired.aircraft).toHaveLength(0);
     expect(expired.error).toContain('503');
+  });
+
+  it('expands ICAO type codes to human-readable aircraft names', () => {
+    expect(lookupAircraftDescription('B39M')).toBe('Boeing 737 MAX 9');
+    expect(lookupAircraftDescription('b738')).toBe('Boeing 737-800');
+    expect(lookupAircraftDescription('C172')).toBe('Cessna 172 Skyhawk');
+    expect(lookupAircraftDescription('UNKNOWN')).toBe('');
+    expect(lookupAircraftDescription(undefined)).toBe('');
   });
 });
