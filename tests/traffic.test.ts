@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADSB_DEFAULT_API_URL, ADSB_STALE_MS } from '~/config/station';
+import { fetchAircraftPhoto, resetAircraftPhotoCache } from '~/lib/aircraftPhotos';
 import { lookupAircraftDescription } from '~/lib/aircraftTypes';
 import { boxesOverlap, layoutTrafficLabels, projectAircraft } from '~/lib/radarMath';
 import {
@@ -324,5 +325,46 @@ describe('server traffic cache & adsb.fi rate-limit safety', () => {
     expect(lookupAircraftDescription('C172')).toBe('Cessna 172 Skyhawk');
     expect(lookupAircraftDescription('UNKNOWN')).toBe('');
     expect(lookupAircraftDescription(undefined)).toBe('');
+  });
+
+  it('fetches and caches aircraft photos from Planespotters by ICAO hex', async () => {
+    resetAircraftPhotoCache();
+    const mockFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          photos: [
+            {
+              thumbnail: { src: 'https://t.plnspttrs.net/thumb.jpg' },
+              thumbnail_large: { src: 'https://t.plnspttrs.net/large.jpg' },
+              photographer: 'Jane Doe',
+              link: 'https://www.planespotters.net/photo/1',
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+
+    const [first, second] = await Promise.all([
+      fetchAircraftPhoto('ACBE34', mockFetch),
+      fetchAircraftPhoto('acbe34', mockFetch),
+    ]);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenCalledWith('https://api.planespotters.net/pub/photos/hex/acbe34');
+    expect(first).toEqual({
+      src: 'https://t.plnspttrs.net/large.jpg',
+      photographer: 'Jane Doe',
+      link: 'https://www.planespotters.net/photo/1',
+    });
+    expect(second).toEqual(first);
+
+    // Cached hit does not call fetch again
+    const third = await fetchAircraftPhoto('acbe34', mockFetch);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(third).toEqual(first);
+
+    // Invalid hex skips fetch
+    expect(await fetchAircraftPhoto('mock1', mockFetch)).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });

@@ -3,6 +3,7 @@ import { FormattedReport } from '~/components/RawReportsSection';
 import { ADSB_STALE_MS, AWC_URL, FIELD_LAT, FIELD_LON } from '~/config/station';
 import { useTraffic } from '~/hooks/useTraffic';
 import { getActiveSigmets, type ActiveSigmet } from '~/lib/advisories';
+import { useAircraftPhoto } from '~/lib/aircraftPhotos';
 import { lookupAircraftDescription } from '~/lib/aircraftTypes';
 import {
   chooseTileZoom,
@@ -1007,22 +1008,29 @@ export function RadarPanel({
     };
   }, [scheduleDraw, stopCameraAnim, syncTiles, updateStamp]);
 
-  // Clamp tooltip inside #radarbox bounds
+  // Clamp tooltip inside #radarbox bounds (and re-clamp if async photo resizes it)
   useLayoutEffect(() => {
     const tip = tipRef.current;
     if (!tip || !hoveredHit) return;
-    const { boxX, boxY, rect } = hoveredHit;
-    const tipW = tip.offsetWidth;
-    const tipH = tip.offsetHeight;
-    const margin = 8;
-    const left =
-      boxX + 14 + tipW <= rect.width - margin ? boxX + 14 : Math.max(margin, boxX - tipW - 14);
-    const top =
-      boxY - tipH - 10 >= margin
-        ? boxY - tipH - 10
-        : Math.min(rect.height - tipH - margin, boxY + 14);
-    tip.style.left = `${Math.round(left)}px`;
-    tip.style.top = `${Math.round(Math.max(margin, top))}px`;
+    const clamp = () => {
+      const { boxX, boxY, rect } = hoveredHit;
+      const tipW = tip.offsetWidth;
+      const tipH = tip.offsetHeight;
+      const margin = 8;
+      const left =
+        boxX + 14 + tipW <= rect.width - margin ? boxX + 14 : Math.max(margin, boxX - tipW - 14);
+      const top =
+        boxY - tipH - 10 >= margin
+          ? boxY - tipH - 10
+          : Math.min(rect.height - tipH - margin, boxY + 14);
+      tip.style.left = `${Math.round(left)}px`;
+      tip.style.top = `${Math.round(Math.max(margin, top))}px`;
+    };
+    clamp();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(clamp);
+    ro.observe(tip);
+    return () => ro.disconnect();
   }, [hoveredHit]);
 
   const findHitAtPoint = (rb: HTMLDivElement, clientX: number, clientY: number): HoveredRadarHit | null => {
@@ -1506,6 +1514,12 @@ function AircraftTooltipContent({ ac }: { ac: TrafficAircraft }) {
   const vertText = formatVerticalRate(ac.vertRateFpm);
   const ageSec = Math.round(ac.seenPosSec);
   const description = ac.description || lookupAircraftDescription(ac.typeCode);
+  const photo = useAircraftPhoto(ac.hex);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [photo?.src]);
 
   return (
     <>
@@ -1528,6 +1542,19 @@ function AircraftTooltipContent({ ac }: { ac: TrafficAircraft }) {
         </div>
         {description && <div className="tipmeta">{description}</div>}
       </div>
+      {photo && !imgFailed && (
+        <div className="tipphoto">
+          <img
+            src={photo.src}
+            alt={ac.registration || ac.callsign}
+            referrerPolicy="no-referrer"
+            onError={() => setImgFailed(true)}
+          />
+          {photo.photographer && (
+            <span className="tipphoto-credit">© {photo.photographer}</span>
+          )}
+        </div>
+      )}
     </>
   );
 }
