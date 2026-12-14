@@ -18,7 +18,31 @@ import type { WeatherCache } from '~/types/weather';
 
 const RADAR_EXPAND_TIMEOUT_MS = 5 * 60 * 1000;
 const WEATHER_POLL_INTERVAL_MS = 30 * 1000;
+const WORKER_WEATHER_TTL_MS = 5 * 60 * 1000;
+const WORKER_WEATHER_JITTER_MIN_MS = 1_000;
+const WORKER_WEATHER_JITTER_RANGE_MS = 20_000;
 const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
+
+function getNextWeatherDelayMs(cache?: WeatherCache): number {
+  if (!API_BASE) return WEATHER_POLL_INTERVAL_MS;
+
+  const entries = [cache?.metar, cache?.taf, cache?.sigmet, cache?.airmet, cache?.tfr];
+  let latestFetchedSec = 0;
+  for (const entry of entries) {
+    if (entry && typeof entry.fetched === 'number' && entry.fetched > latestFetchedSec) {
+      latestFetchedSec = entry.fetched;
+    }
+  }
+
+  if (latestFetchedSec <= 0) {
+    return WEATHER_POLL_INTERVAL_MS + Math.random() * 5_000;
+  }
+
+  const ageMs = Math.max(0, Date.now() - latestFetchedSec * 1000);
+  const remainingMs = Math.max(0, WORKER_WEATHER_TTL_MS - ageMs);
+  const jitterMs = WORKER_WEATHER_JITTER_MIN_MS + Math.random() * WORKER_WEATHER_JITTER_RANGE_MS;
+  return Math.max(WEATHER_POLL_INTERVAL_MS, remainingMs + jitterMs);
+}
 
 export const Route = createFileRoute('/')({
   validateSearch: (search: Record<string, unknown>): { mock?: string } => ({
@@ -42,7 +66,7 @@ function DashboardPage() {
   const [expanded, setExpanded] = useState(false);
 
   const burnIn = useBurnIn();
-  const lastWeatherFetchMsRef = useRef(0);
+  const nextWeatherFetchAtMsRef = useRef(0);
   const mockData = getMockWeather(mock, nowMs);
   const isMock = Boolean(mockData);
 
@@ -61,7 +85,7 @@ function DashboardPage() {
     return () => clearInterval(id);
   }, []);
 
-  // Poll server AviationWeather.gov cache every 30s (only while awake and visible)
+  // Poll server AviationWeather.gov cache (aligned to Worker 5m TTL + jitter in API_BASE mode, 30s locally)
   useEffect(() => {
     if (burnIn.sleepActive) return;
 
@@ -84,7 +108,7 @@ function DashboardPage() {
 
       const currentMs = Date.now();
       if (getMockWeather(mock, currentMs)) {
-        lastWeatherFetchMsRef.current = currentMs;
+        nextWeatherFetchAtMsRef.current = currentMs + WEATHER_POLL_INTERVAL_MS;
         if (active) setNowMs(currentMs);
         scheduleNext(WEATHER_POLL_INTERVAL_MS);
         return;
@@ -94,6 +118,7 @@ function DashboardPage() {
       const ac = new AbortController();
       controller = ac;
 
+      let nextDelayMs = getNextWeatherDelayMs();
       try {
         if (API_BASE) {
           const res = await fetch(`${API_BASE}/api/weather`, {
@@ -103,15 +128,13 @@ function DashboardPage() {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const cache = (await res.json()) as WeatherCache;
           if (active) {
-            const fetchedAt = Date.now();
-            lastWeatherFetchMsRef.current = fetchedAt;
+            nextDelayMs = getNextWeatherDelayMs(cache);
             setServerCache(cache);
-            setNowMs(fetchedAt);
+            setNowMs(Date.now());
           }
         } else {
           const snap = await fetchSnapshot();
           if (active) {
-            lastWeatherFetchMsRef.current = Date.now();
             setServerCache(snap.cache);
             setNowMs(snap.nowMs);
           }
@@ -122,7 +145,8 @@ function DashboardPage() {
       }
 
       if (active && !ac.signal.aborted) {
-        scheduleNext(WEATHER_POLL_INTERVAL_MS);
+        nextWeatherFetchAtMsRef.current = Date.now() + nextDelayMs;
+        scheduleNext(nextDelayMs);
       }
     };
 
@@ -132,11 +156,11 @@ function DashboardPage() {
           clearTimeout(timer);
           timer = null;
         }
-        const elapsed = Date.now() - lastWeatherFetchMsRef.current;
-        if (elapsed >= WEATHER_POLL_INTERVAL_MS) {
+        const remaining = nextWeatherFetchAtMsRef.current - Date.now();
+        if (remaining <= 0) {
           void refresh();
         } else {
-          scheduleNext(WEATHER_POLL_INTERVAL_MS - elapsed);
+          scheduleNext(remaining);
         }
       }
     };
@@ -145,11 +169,11 @@ function DashboardPage() {
       document.addEventListener('visibilitychange', onVisibilityChange);
     }
 
-    const elapsed = Date.now() - lastWeatherFetchMsRef.current;
-    if (elapsed >= WEATHER_POLL_INTERVAL_MS) {
+    const remaining = nextWeatherFetchAtMsRef.current - Date.now();
+    if (remaining <= 0) {
       void refresh();
     } else {
-      scheduleNext(WEATHER_POLL_INTERVAL_MS - elapsed);
+      scheduleNext(remaining);
     }
 
     return () => {

@@ -35,6 +35,8 @@ const FAA_TFR_URL =
 
 const DEFAULT_ADSB_URL = `https://opendata.adsb.fi/api/v3/lat/${FIELD_LAT}/lon/${FIELD_LON}/dist/30`;
 const MAX_POS_AGE_SEC = 60;
+const WEATHER_CACHE_TTL_SEC = 300;
+const TRAFFIC_CACHE_TTL_SEC = 10;
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -170,7 +172,8 @@ async function handleWeather(): Promise<Response> {
     status: allFailed ? 502 : 200,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': allFailed ? 'no-store' : 'public, max-age=300',
+      'Cache-Control': allFailed ? 'no-store' : `public, max-age=${WEATHER_CACHE_TTL_SEC}`,
+      ...(allFailed ? {} : { 'X-Fetched-At': String(Math.floor(nowSec)) }),
       ...CORS_HEADERS,
     },
   });
@@ -294,12 +297,14 @@ async function handleTraffic(env: Env): Promise<Response> {
 
   const res = await fetchUpstream(url, 'application/json', extraHeaders);
   const payload = await res.json();
-  const snapshot = parseAdsbPayload(payload, Date.now(), sourceLabel(url));
+  const fetchedMs = Date.now();
+  const snapshot = parseAdsbPayload(payload, fetchedMs, sourceLabel(url));
 
   return new Response(JSON.stringify(snapshot), {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'public, max-age=10',
+      'Cache-Control': `public, max-age=${TRAFFIC_CACHE_TTL_SEC}`,
+      'X-Fetched-At': String(Math.floor(fetchedMs / 1000)),
       ...CORS_HEADERS,
     },
   });
@@ -323,9 +328,26 @@ export default {
     const cacheKey = new Request(url.toString(), { method: 'GET' });
     const cached = await cache.match(cacheKey);
     if (cached) {
-      return request.method === 'HEAD'
-        ? new Response(null, { status: cached.status, headers: cached.headers })
-        : cached;
+      const ttlSec =
+        url.pathname === '/api/weather' ? WEATHER_CACHE_TTL_SEC : TRAFFIC_CACHE_TTL_SEC;
+      const fetchedAtSec = Number(cached.headers.get('X-Fetched-At'));
+      const dateMs = cached.headers.get('Date') ? Date.parse(cached.headers.get('Date')!) : NaN;
+      const originSec =
+        Number.isFinite(fetchedAtSec) && fetchedAtSec > 0
+          ? fetchedAtSec
+          : Number.isFinite(dateMs)
+            ? Math.floor(dateMs / 1000)
+            : Math.floor(Date.now() / 1000);
+      const elapsedSec = Math.max(0, Math.floor(Date.now() / 1000) - originSec);
+      const remainingSec = Math.max(0, ttlSec - elapsedSec);
+
+      const headers = new Headers(cached.headers);
+      headers.set('Cache-Control', `public, max-age=${remainingSec}`);
+
+      return new Response(request.method === 'HEAD' ? null : cached.body, {
+        status: cached.status,
+        headers,
+      });
     }
 
     try {
