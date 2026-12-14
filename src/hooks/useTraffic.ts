@@ -4,6 +4,7 @@ import { getMockTraffic } from '~/lib/traffic';
 import type { TrafficSnapshot } from '~/types/traffic';
 
 const ERROR_RETRY_MS = 15_000;
+const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
 
 interface UseTrafficOptions {
   enabled: boolean;
@@ -67,7 +68,7 @@ export function useTraffic({ enabled, paused, mock }: UseTrafficOptions): Traffi
 
       let nextDelay = ADSB_POLL_INTERVAL_MS;
       try {
-        const res = await fetch('/api/traffic', {
+        const res = await fetch(`${API_BASE}/api/traffic`, {
           headers: { Accept: 'application/json' },
           signal: ac.signal,
         });

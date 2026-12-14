@@ -5,10 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev --host 127.0.0.1 --port 8780",
+    "dev:worker": "node scripts/dev-worker.mjs",
     "build": "vite build",
     "start": "HOST=127.0.0.1 PORT=8780 node .output/server/index.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "worker:dev": "pnpm --dir worker dev",
+    "worker:deploy": "pnpm --dir worker deploy",
+    "worker:typecheck": "pnpm --dir worker typecheck"
   },
   "dependencies": {
     "@tanstack/react-router": "^1.171.0",

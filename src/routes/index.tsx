@@ -18,6 +18,7 @@ import type { WeatherCache } from '~/types/weather';
 
 const RADAR_EXPAND_TIMEOUT_MS = 5 * 60 * 1000;
 const WEATHER_POLL_INTERVAL_MS = 30 * 1000;
+const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
 
 export const Route = createFileRoute('/')({
   validateSearch: (search: Record<string, unknown>): { mock?: string } => ({
@@ -67,10 +68,22 @@ function DashboardPage() {
         return;
       }
       try {
-        const snap = await fetchSnapshot();
-        if (active) {
-          setServerCache(snap.cache);
-          setNowMs(snap.nowMs);
+        if (API_BASE) {
+          const res = await fetch(`${API_BASE}/api/weather`, {
+            headers: { Accept: 'application/json' },
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const cache = (await res.json()) as WeatherCache;
+          if (active) {
+            setServerCache(cache);
+            setNowMs(Date.now());
+          }
+        } else {
+          const snap = await fetchSnapshot();
+          if (active) {
+            setServerCache(snap.cache);
+            setNowMs(snap.nowMs);
+          }
         }
       } catch {
         // Keep last good snapshot on transient failure
