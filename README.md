@@ -15,7 +15,7 @@ Run `pnpm dev` (or `pnpm dev:worker` with the local Cloudflare Worker) for local
 - `pnpm test`: Run Vitest unit tests
 - `pnpm worker:dev` / `pnpm worker:deploy` / `pnpm worker:typecheck`: Run Wrangler dev, deploy, or typecheck inside `worker/`
 
-Append `?mock=lifr`, `?mock=ifr`, `?mock=mvfr`, `?mock=gusty`, or `?mock=storm` to preview deterministic weather scenarios without relying on live feeds. See [FEATURES.md](FEATURES.md) for a full feature summary.
+Append `?mock=lifr`, `?mock=ifr`, `?mock=mvfr`, `?mock=vfr`, `?mock=calm`, `?mock=gusty`, or `?mock=storm` to preview deterministic weather scenarios without relying on live feeds. See [FEATURES.md](FEATURES.md) for a full feature summary.
 
 ## Cloudflare Deployment (Static Pages + Worker Proxy)
 

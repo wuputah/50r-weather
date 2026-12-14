@@ -48,7 +48,7 @@ Implemented across [src/components/RadarPanel.tsx](src/components/RadarPanel.tsx
   - `12 s` diagonal color/luma sweep every `30 min` (or `Shift+R`).
   - Quiet-hours auto-sleep (`22:00`–`07:00` `America/Chicago`) and manual `Sleep Screen` overlay (pauses ADS-B traffic and auto-cycle; pointer/key wakes and snoozes for `15 min`).
 - **Roku TV ECP Power Scheduler** ([src/server/rokuScheduler.ts](src/server/rokuScheduler.ts)): Optional local-network HTTP control (`PowerOff`, `PowerOn`, HDMI input selection) when running the Nitro server.
-- **Mock Scenarios** ([src/lib/mock.ts](src/lib/mock.ts)): `?mock=lifr`, `?mock=ifr`, `?mock=mvfr`, `?mock=gusty`, and `?mock=storm`.
+- **Mock Scenarios** ([src/lib/mock.ts](src/lib/mock.ts)): `?mock=lifr`, `?mock=ifr`, `?mock=mvfr`, `?mock=vfr`, `?mock=calm`, `?mock=gusty`, and `?mock=storm`.
 
 ---
 

@@ -144,6 +144,8 @@ describe('mock scenarios & Roku input helper', () => {
     expect(getMockWeather('lifr', nowMs)?.metar?.data?.[0].fltCat).toBe('LIFR');
     expect(getMockWeather('IFR', nowMs)?.metar?.data?.[0].fltCat).toBe('IFR');
     expect(getMockWeather('mvfr', nowMs)?.metar?.data?.[0].fltCat).toBe('MVFR');
+    expect(getMockWeather('vfr', nowMs)?.metar?.data?.[0].fltCat).toBe('VFR');
+    expect(getMockWeather('calm', nowMs)?.metar?.data?.[0].wspd).toBe(0);
     expect(getMockWeather('gusty', nowMs)?.metar?.data?.[0].wgst).toBe(34);
     expect(getMockWeather('storm', nowMs)?.sigmet?.data?.features).toHaveLength(1);
     expect(getMockWeather('unknown', nowMs)).toBeNull();

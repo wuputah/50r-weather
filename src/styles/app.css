@@ -698,83 +698,85 @@ header:hover #controls,
 
 .windcards {
   display: grid;
-  gap: .3em;
+  gap: 0;
   min-width: 0;
 }
 
 .windcard {
-  background: var(--bg-well);
-  border: 1px solid var(--border-well);
-  border-radius: 7px;
-  padding: .3em .48em;
+  padding: .42em .15em;
   display: grid;
-  gap: .08em;
-  line-height: 1.12;
+  gap: .2em;
+  line-height: 1.15;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
 }
 
-.windcard.favored-card {
-  background: rgba(0, 200, 83, 0.06);
-  border-color: rgba(0, 200, 83, 0.42);
-}
-
-.windcard.unfavored-card {
-  opacity: 0.72;
+.windcard:first-child {
+  border-top: none;
+  padding-top: .1em;
 }
 
 .rwy-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: .4em;
+  gap: .5em;
 }
 
 .windcard b {
-  font-size: 1.02em;
+  font-size: 1.18em;
+  font-weight: 700;
   letter-spacing: .02em;
-  color: #dce7fa;
-}
-
-.windcard.favored-card b {
-  color: #ffffff;
+  color: #f4f7fa;
 }
 
 .rwy-head .rwy-badge {
-  font-size: .68em;
-  font-weight: 700;
-  letter-spacing: .07em;
-  padding: .16em .48em;
-  border-radius: 999px;
-  line-height: 1.1;
-}
-
-.rwy-badge.favored,
-.rwy-badge.preferred {
-  color: #46e383;
-  background: rgba(0, 200, 83, 0.14);
-  border: 1px solid rgba(0, 200, 83, 0.38);
-}
-
-.windcard strong {
-  font-size: 1.38em;
-  font-variant-numeric: tabular-nums;
-}
-
-.windcard > span {
-  font-size: 1.0em;
+  font-size: .78em;
   font-weight: 600;
+  padding: .14em .52em;
+  border-radius: 999px;
+  line-height: 1.15;
+  color: #dce7fa;
+  background: rgba(120, 155, 195, 0.28);
+}
+
+.rwy-status {
+  font-size: 1.15em;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.rwy-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .25em .7em;
+  font-size: 1.24em;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
-.windcard small {
-  font-size: .7em;
+.rwy-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: .26em;
+  white-space: nowrap;
 }
 
-.headwind {
-  color: var(--text-primary);
+.rwy-arrow {
+  width: .92em;
+  height: .92em;
+  flex: none;
 }
 
-.tailwind {
-  color: #ffd740;
+.rwy-cross {
+  color: #f4f7fa;
+}
+
+.rwy-headwind {
+  color: #76e29c;
+}
+
+.rwy-tail {
+  color: #ff8a80;
 }
 
 .windtile > small {

@@ -247,6 +247,59 @@ function windSeverityColor(
   return n <= 10 ? palette.low : n < 20 ? palette.mid : palette.high;
 }
 
+export type WindSeverity = 'missing' | 'low' | 'mid' | 'high';
+
+export function classifyWindSeverity(params: {
+  crosswindKt: number | null | undefined;
+  wspd?: number | null;
+  wgst?: number | null;
+  isVariable?: boolean;
+}): WindSeverity {
+  const { crosswindKt, wspd, wgst, isVariable } = params;
+  const hasTotal = num(wspd);
+  const totalMax = hasTotal ? Math.max(wspd, num(wgst) ? wgst : 0) : null;
+  const gustSpread = hasTotal && num(wgst) ? Math.max(0, wgst - wspd) : 0;
+  const effectiveCross = num(crosswindKt) ? crosswindKt : isVariable ? totalMax : null;
+
+  if (effectiveCross === null && totalMax === null) return 'missing';
+
+  if (
+    (effectiveCross !== null && effectiveCross >= 20) ||
+    gustSpread >= 15 ||
+    (totalMax !== null && totalMax > 30)
+  ) {
+    return 'high';
+  }
+
+  if ((effectiveCross !== null && effectiveCross > 10) || gustSpread >= 10) {
+    return 'mid';
+  }
+
+  return 'low';
+}
+
+const WIND_ARROW_COLORS: Record<WindSeverity, string> = {
+  missing: '#aab5bf',
+  low: '#00c853',
+  mid: '#ffd740',
+  high: '#ff4545',
+};
+
+const WIND_READOUT_COLORS: Record<WindSeverity, string> = {
+  missing: '#aab5bf',
+  low: '#eef4f9',
+  mid: '#ffd740',
+  high: '#ff5555',
+};
+
+export function windSeverityArrowColor(severity: WindSeverity): string {
+  return WIND_ARROW_COLORS[severity];
+}
+
+export function windSeverityReadoutColor(severity: WindSeverity): string {
+  return WIND_READOUT_COLORS[severity];
+}
+
 export function windColor(n: number | null | undefined): string {
   return windSeverityColor(n, {
     missing: '#aab5bf',
@@ -320,6 +373,9 @@ export interface RunwayCardModel {
   crosswindKt?: number;
   crosswindSide?: string;
   crosswindColor?: string;
+  crosswindFromRight?: boolean;
+  gustHeadwindKt?: number;
+  gustCrosswindKt?: number;
   gustText?: string;
 }
 
@@ -353,7 +409,9 @@ export function computeRunwayCards(m: MetarObservation | null | undefined): {
     const hasGust = num(m.wgst);
     const side = xc > 0 ? 'from right' : 'from left';
     const tailwind = hc < 0;
-    const maxCross = Math.max(X, hasGust ? Math.round((m.wgst as number) * Math.abs(xc)) : 0);
+    const gustHead = hasGust ? Math.round((m.wgst as number) * Math.abs(hc)) : undefined;
+    const gustCross = hasGust ? Math.round((m.wgst as number) * Math.abs(xc)) : undefined;
+    const maxCross = Math.max(X, gustCross ?? 0);
 
     return {
       rwy,
@@ -364,8 +422,11 @@ export function computeRunwayCards(m: MetarObservation | null | undefined): {
       crosswindKt: X,
       crosswindSide: X ? ` · ${side}` : '',
       crosswindColor: crosswindColor(maxCross),
+      crosswindFromRight: xc > 0,
+      gustHeadwindKt: gustHead,
+      gustCrosswindKt: gustCross,
       gustText: hasGust
-        ? `Gust: ${Math.round((m.wgst as number) * Math.abs(hc))} ${tailwind ? 'tail' : 'head'} / ${Math.round((m.wgst as number) * Math.abs(xc))} cross kt`
+        ? `Gust: ${gustHead} ${tailwind ? 'tail' : 'head'} / ${gustCross} cross kt`
         : undefined,
     };
   });

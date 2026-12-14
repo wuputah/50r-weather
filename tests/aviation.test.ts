@@ -3,6 +3,7 @@ import {
   FORECAST_DISPLAY_HOURS,
   FORECAST_LOAD_HOURS,
   buildForecastModel,
+  classifyWindSeverity,
   computeAloftRows,
   computeRunwayCards,
   condensationAltitude,
@@ -193,6 +194,14 @@ describe('wind components & primary METAR selection', () => {
     expect(windReadoutColor(8)).toBe('#eef4f9');
     expect(windReadoutColor(15)).toBe('#ffd740');
     expect(windReadoutColor(22)).toBe('#ff5555');
+
+    expect(classifyWindSeverity({ crosswindKt: 2, wspd: 11 })).toBe('low');
+    expect(classifyWindSeverity({ crosswindKt: 12, wspd: 15 })).toBe('mid');
+    expect(classifyWindSeverity({ crosswindKt: 2, wspd: 10, wgst: 20 })).toBe('mid');
+    expect(classifyWindSeverity({ crosswindKt: 2, wspd: 10, wgst: 25 })).toBe('high');
+    expect(classifyWindSeverity({ crosswindKt: 2, wspd: 31 })).toBe('high');
+    expect(classifyWindSeverity({ crosswindKt: 2, wspd: 20, wgst: 31 })).toBe('high');
+    expect(classifyWindSeverity({ crosswindKt: 20, wspd: 20 })).toBe('high');
   });
 });
 

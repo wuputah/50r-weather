@@ -1,14 +1,16 @@
 import { FIELD_ELEV_FT } from '~/config/station';
 import { Tile } from '~/components/Tile';
 import {
+  classifyWindSeverity,
   computeRunwayCards,
   condensationAltitude,
   densityAltitude,
   formatWindReadout,
   parseClouds,
   resolveWeatherTile,
-  windColor,
   windReadoutColor,
+  windSeverityArrowColor,
+  windSeverityReadoutColor,
 } from '~/lib/aviation';
 import { SolarEventIcon, WeatherIcon } from '~/components/WeatherIcon';
 import { getSolarTimes } from '~/lib/solar';
@@ -27,6 +29,29 @@ function fmtEstAlt(z: number): string {
 
 function toFahrenheitLabel(c: number | null | undefined): string | undefined {
   return num(c) ? `${Math.round((c * 9) / 5 + 32)}°F` : undefined;
+}
+
+function fmtKtRange(base = 0, gust?: number): string {
+  if (gust !== undefined && gust > base) {
+    return `${base}–${gust} kt`;
+  }
+  return `${base} kt`;
+}
+
+function RunwayArrow({ dir }: { dir: 'up' | 'down' | 'left' | 'right' }) {
+  const rot =
+    dir === 'right' ? 0 : dir === 'down' ? 90 : dir === 'left' ? 180 : -90;
+  return (
+    <svg
+      className="rwy-arrow"
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      aria-hidden="true"
+      style={{ transform: `rotate(${rot}deg)` }}
+    >
+      <path d="M2 5.75h6.5V2.8L14.2 8l-5.7 5.2v-2.95H2z" />
+    </svg>
+  );
 }
 
 export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
@@ -74,11 +99,23 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
     : 'Observation unavailable';
 
   const windReadout = formatWindReadout(metar);
-  const windMax = num(metar?.wspd) ? Math.max(metar.wspd, metar.wgst || 0) : null;
-  const wc = windColor(windMax);
-  const readoutColor = windReadoutColor(windMax);
   const { cards, calmOrVariable } = computeRunwayCards(metar);
   const favoredRwy = cards.find((c) => c.favored || c.preferred)?.rwy ?? null;
+  const rwyCard = cards.find((c) => c.rwy === favoredRwy) ?? cards[0];
+  const maxCross =
+    rwyCard && num(rwyCard.crosswindKt)
+      ? Math.max(rwyCard.crosswindKt, rwyCard.gustCrosswindKt ?? 0)
+      : metar?.wspd === 0
+        ? 0
+        : null;
+  const windSeverity = classifyWindSeverity({
+    crosswindKt: maxCross,
+    wspd: metar?.wspd,
+    wgst: metar?.wgst,
+    isVariable: metar?.wdir === 'VRB',
+  });
+  const wc = windSeverityArrowColor(windSeverity);
+  const readoutColor = windSeverityReadoutColor(windSeverity);
   const solarEvents = getSolarTimes(nowMs);
   const sunriseTs = solarEvents[1]?.timestampMs;
   const sunsetTs = solarEvents[2]?.timestampMs;
@@ -144,7 +181,7 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
         <div className="windhead">
           <h2>Wind</h2>
           <div className="windmeta">
-            {num(metar?.wgst) && <span className="wind-gust-tag">GUST {metar!.wgst} KT</span>}
+            {metar?.icaoId && <span className="wind-tag">AT {metar.icaoId}</span>}
             <span className="wind-tag">TRUE</span>
           </div>
         </div>
@@ -223,27 +260,39 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
           <div className="windcards">
             {cards.map((card) => {
               const isFavored = Boolean(card.favored || card.preferred);
-              const isUnfavored = Boolean(card.tailwind || (!card.statusOnly && !isFavored));
-              const cardClass = `windcard${isFavored ? ' favored-card' : isUnfavored ? ' unfavored-card' : ''}`;
+              const crossText = fmtKtRange(card.crosswindKt, card.gustCrosswindKt);
+              const headText = fmtKtRange(card.headwindKt, card.gustHeadwindKt);
+              const hasCross = (card.crosswindKt ?? 0) > 0 || (card.gustCrosswindKt ?? 0) > 0;
               return (
-                <div className={cardClass} key={card.rwy}>
+                <div className="windcard" key={card.rwy}>
                   <div className="rwy-head">
                     <b>{card.label}</b>
-                    {card.preferred && <span className="rwy-badge preferred">PREFERRED</span>}
-                    {card.favored && <span className="rwy-badge favored">FAVORED</span>}
+                    {isFavored && (
+                      <span className="rwy-badge">{card.preferred ? 'Preferred' : 'Best Wind'}</span>
+                    )}
                   </div>
                   {card.statusOnly ? (
-                    <strong>{card.statusOnly}</strong>
+                    <div className="rwy-status">{card.statusOnly}</div>
                   ) : (
-                    <>
-                      <strong className={card.tailwind ? 'tailwind' : 'headwind'}>
-                        {card.headwindKt} kt {card.tailwind ? 'tailwind' : 'headwind'}
-                      </strong>
-                      <span style={{ color: card.crosswindColor }}>
-                        {card.crosswindKt} kt crosswind{card.crosswindSide}
+                    <div className="rwy-metrics">
+                      <span
+                        className="rwy-metric rwy-cross"
+                        style={{
+                          color: windReadoutColor(
+                            Math.max(card.crosswindKt ?? 0, card.gustCrosswindKt ?? 0)
+                          ),
+                        }}
+                      >
+                        {hasCross && (
+                          <RunwayArrow dir={card.crosswindFromRight ? 'left' : 'right'} />
+                        )}
+                        <span>{crossText}</span>
                       </span>
-                      {card.gustText && <small>{card.gustText}</small>}
-                    </>
+                      <span className={`rwy-metric ${card.tailwind ? 'rwy-tail' : 'rwy-headwind'}`}>
+                        <RunwayArrow dir={card.tailwind ? 'up' : 'down'} />
+                        <span>{headText}</span>
+                      </span>
+                    </div>
                   )}
                 </div>
               );
