@@ -57,11 +57,9 @@ export function RawReportsSection({ metar, data, nowMs }: RawReportsSectionProps
       <h2>Raw aviation reports</h2>
       <div className="report-wells">
         <div className="report-well">
-          <span className="report-tag">METAR</span>
           <FormattedReport text={metarRaw} fallback="METAR unavailable" />
         </div>
         <div className="report-well">
-          <span className="report-tag">TAF</span>
           <FormattedReport text={taf} fallback={tafFallback} />
         </div>
       </div>

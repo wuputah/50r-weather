@@ -1096,15 +1096,6 @@ header:hover #controls,
   padding: .34em .5em;
 }
 
-.report-tag {
-  display: inline-block;
-  font-size: .68em;
-  font-weight: 700;
-  letter-spacing: .09em;
-  color: #89a9d9;
-  margin-bottom: .18em;
-}
-
 .reportbox pre {
   margin: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
