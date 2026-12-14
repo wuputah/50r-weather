@@ -6,23 +6,54 @@ Run `./scripts/setup.sh` to install dependencies, build, and enable the clubhous
 
 ## Development & Scripts
 
-- `pnpm dev`: Start Vite dev server on `http://127.0.0.1:8780`
+- `pnpm dev`: Start Vite + Nitro dev server on `http://127.0.0.1:8780`
+- `pnpm dev:worker`: Start both the Cloudflare Worker (`http://127.0.0.1:8787`) and Vite (`http://127.0.0.1:8780`) with `VITE_API_BASE` pointed at the local Worker
 - `pnpm build`: Build client, SSR, and Nitro Node server (`.output/server/index.mjs`)
+- `pnpm build:static`: Build pure static SPA bundle (`dist/client/`) without Nitro/SSR (set `VITE_API_BASE` to the Worker URL)
 - `pnpm start`: Run production Nitro server (`HOST=127.0.0.1 PORT=8780`)
 - `pnpm typecheck`: Run TypeScript (`tsc --noEmit`)
 - `pnpm test`: Run Vitest unit tests
+- `pnpm worker:dev` / `pnpm worker:deploy` / `pnpm worker:typecheck`: Run Wrangler dev, deploy, or typecheck inside `worker/`
 
 Append `?mock=lifr`, `?mock=ifr`, `?mock=mvfr`, `?mock=gusty`, or `?mock=storm` to preview deterministic weather scenarios without relying on live feeds.
 
 The original Python/vanilla-JS prototype is archived under `legacy/`.
 
+## Cloudflare Deployment (Static Pages + Worker Proxy)
+
+LFC TV can also be hosted as a static SPA on **Cloudflare Pages** backed by an edge-cached **Cloudflare Worker** (`worker/`):
+
+- **Site**: `https://weather.lockhartflyingclub.org` (`50r-weather.pages.dev`)
+- **API Proxy Worker**: `https://lfc-tv-proxy.lockhartflyingclub.workers.dev`
+  - `/api/weather`: caches AWC `metar`, `taf`, `airsigmet`, and `gairmet` at the edge for 5 minutes (`max-age=300`)
+  - `/api/traffic`: caches ADS-B traffic (via FlyItalyADSB in [worker/wrangler.toml](worker/wrangler.toml)) at the edge for 10 seconds (`max-age=10`)
+
+### Local Worker Development
+1. Install Worker dependencies once:
+   ```bash
+   pnpm --dir worker install
+   ```
+2. Create `worker/.dev.vars` (gitignored) with your ADS-B API key:
+   ```ini
+   ADSB_API_KEY=your-flyitalyadsb-key
+   ```
+3. Run both the Worker and frontend from the base folder:
+   ```bash
+   pnpm dev:worker
+   ```
+
+### Auto-Deploy on `git push`
+Pushing to `main` triggers GitHub Actions using the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets:
+- [.github/workflows/deploy-worker.yml](.github/workflows/deploy-worker.yml): typechecks and deploys `worker/` when `worker/**` changes.
+- [.github/workflows/deploy-pages.yml](.github/workflows/deploy-pages.yml): runs `pnpm typecheck && pnpm test && pnpm build:static` and deploys `dist/client` to the `50r-weather` Pages project.
+
 ## ADS-B Traffic Overlay (Optional Config)
 
-Live ADS-B traffic within 50 NM of `50R` defaults to **adsb.fi** (`https://opendata.adsb.fi/api/v3/lat/29.8503/lon/-97.6724/dist/50`) proxied via `/api/traffic` while the display is awake and traffic is enabled:
+Live ADS-B traffic within 50 NM of `50R` defaults to **adsb.fi** (`https://opendata.adsb.fi/api/v3/lat/29.8503/lon/-97.6724/dist/50`) when running on Nitro, or **FlyItalyADSB** (`api.flyitalyadsb.com`) on the Cloudflare Worker, proxied via `/api/traffic` while the display is awake and traffic is enabled:
 
-- `ADSB_API_URL`: Override upstream JSON endpoint (supports `adsb.fi` v3, ADSBx v2, or a local `readsb`/`dump1090` `aircraft.json` URL).
-- `ADSB_API_KEY`: Optional `x-api-key` header if switching to a keyed provider.
-- `ADSB_POLL_MS`: Server cache TTL / minimum poll interval in ms (defaults to `8000`, enforced minimum `1500`).
+- `ADSB_API_URL`: Override upstream JSON endpoint (supports `adsb.fi` v3, ADSBx v2, FlyItalyADSB v2, or a local `readsb`/`dump1090` `aircraft.json` URL).
+- `ADSB_API_KEY`: Optional `X-API-Key` header if using a keyed provider (for the Worker, set via `pnpm --dir worker exec wrangler secret put ADSB_API_KEY`).
+- `ADSB_POLL_MS`: Server cache TTL / minimum poll interval in ms (defaults to `10000`, enforced minimum `1500`).
 
 ## Roku TV Automatic Power Schedule (Optional)
 
