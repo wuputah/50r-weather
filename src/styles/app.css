@@ -1790,12 +1790,39 @@ body.radarfull #radarbox {
   }
 
   .windlayout {
-    grid-template-columns: 1fr;
-    gap: .55em;
+    grid-template-columns: minmax(110px, .85fr) minmax(0, 1.15fr);
+    gap: .5em;
   }
 
   .windtile .windgraphic {
-    max-height: 140px;
+    max-height: 118px;
+    min-height: 88px;
+  }
+
+  .windvalue {
+    font-size: 1.08em;
+  }
+
+  .windcard {
+    padding: .34em .1em;
+  }
+
+  .windcard b {
+    font-size: 1.05em;
+  }
+
+  .rwy-head .rwy-badge {
+    font-size: .72em;
+    padding: .12em .42em;
+  }
+
+  .rwy-status {
+    font-size: 1em;
+  }
+
+  .rwy-metrics {
+    font-size: 1.04em;
+    gap: .2em .5em;
   }
 
   .daylight .solarlist {
