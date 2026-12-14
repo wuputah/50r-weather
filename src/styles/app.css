@@ -1512,3 +1512,301 @@ body.radarfull #radarbox {
   pointer-events: auto;
   cursor: none;
 }
+
+/* Mobile & compact viewports (portrait & landscape) */
+@media (max-width: 960px), (max-height: 540px) {
+  body {
+    height: auto;
+    min-height: 100dvh;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    font-size: 14px;
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+
+  #stage {
+    flex: none;
+    min-height: 100dvh;
+    transform: none !important;
+  }
+
+  header {
+    flex-wrap: wrap;
+    gap: .35em .75em;
+    padding: .45em .65em;
+    border-radius: 8px;
+  }
+
+  .header-brand {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .header-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #controls {
+    display: none;
+  }
+
+  #clock {
+    font-size: .95em;
+    margin-left: auto;
+  }
+
+  main {
+    flex: none;
+    overflow: visible;
+    padding: .45em .15em;
+    gap: .45em;
+  }
+
+  .statusstrip {
+    padding: .1em .05em;
+    gap: .4em;
+  }
+
+  .grid {
+    height: auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .5em;
+    margin: .35em 0 .45em;
+  }
+
+  .tile,
+  section {
+    padding: .65em .7em;
+  }
+
+  .tile h2 {
+    margin: 0 0 .38em;
+  }
+
+  .tile .value {
+    font-size: 1.55em;
+    line-height: 1.1;
+    margin: .08em 0 .2em;
+  }
+
+  .tile small {
+    font-size: .78em;
+    line-height: 1.38;
+  }
+
+  .tile small + small {
+    margin-top: .22em;
+  }
+
+  .tilestack {
+    gap: .5em;
+  }
+
+  .tilestack .tile {
+    flex: 1 0 auto;
+  }
+
+  .windtile {
+    grid-column: 1 / -1;
+    order: -1;
+  }
+
+  .windtile .windgraphic {
+    max-height: 150px;
+    min-height: 96px;
+  }
+
+  .cloudlist {
+    overflow: visible;
+  }
+
+  .daylight {
+    grid-column: 1 / -1;
+  }
+
+  .daylight .solarlist {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .38em;
+  }
+
+  .daylight .solarline {
+    padding: .35em .55em;
+  }
+
+  .dashboard {
+    flex: none;
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    gap: .55em;
+  }
+
+  .leftstack {
+    grid-template-rows: auto;
+    gap: .55em;
+  }
+
+  .leftstack > section {
+    overflow-x: auto;
+  }
+
+  .bottomreports {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
+    gap: .55em;
+  }
+
+  .bottomreports section {
+    overflow: visible;
+  }
+
+  .radartools {
+    gap: .4em;
+  }
+
+  .segctrl button,
+  .segctrl a,
+  .toolpill {
+    padding: .38em .65em;
+    font-size: .82em;
+  }
+
+  .radarzoom button {
+    width: 34px;
+    height: 34px;
+  }
+
+  #radarbox {
+    flex: none;
+    height: min(62vh, 460px);
+    min-height: 300px;
+  }
+
+  .radarfoot small {
+    white-space: normal;
+  }
+
+  footer {
+    padding: .65em .25em .2em;
+    font-size: .78em;
+    line-height: 1.35;
+  }
+
+  /* Keep fullscreen radar locked to viewport when expanded on mobile */
+  body.radarfull {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  body.radarfull #stage {
+    height: 100%;
+    min-height: 0;
+  }
+
+  body.radarfull main {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  body.radarfull .dashboard {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  body.radarfull #radarbox {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  body {
+    font-size: 13px;
+  }
+
+  .grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .windtile {
+    grid-column: 1 / -1;
+  }
+
+  .windtile .windgraphic {
+    max-height: 125px;
+    min-height: 84px;
+  }
+
+  .daylight {
+    grid-column: 1 / -1;
+  }
+
+  .daylight .solarlist {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  #radarbox {
+    height: min(76vh, 380px);
+    min-height: 240px;
+  }
+}
+
+@media (max-width: 680px) {
+  .status-secondary {
+    margin-left: 0;
+  }
+
+  .bottomreports {
+    grid-template-columns: 1fr;
+  }
+
+  .forecast th:first-child {
+    width: auto;
+    white-space: nowrap;
+  }
+
+  .forecast td,
+  .forecast th {
+    font-size: .86em;
+    padding: .28em .18em;
+  }
+}
+
+@media (max-width: 480px) {
+  .header-elev {
+    display: none;
+  }
+
+  .header-title {
+    font-size: 1.05em;
+  }
+
+  #clock {
+    font-size: .88em;
+  }
+
+  .windlayout {
+    grid-template-columns: 1fr;
+    gap: .55em;
+  }
+
+  .windtile .windgraphic {
+    max-height: 140px;
+  }
+
+  .daylight .solarlist {
+    grid-template-columns: 1fr;
+  }
+
+  .tile .value {
+    font-size: 1.45em;
+  }
+
+  .radarfoot small {
+    margin-left: 0;
+  }
+}
