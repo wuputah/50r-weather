@@ -24,7 +24,10 @@ export const Route = createFileRoute('/')({
   validateSearch: (search: Record<string, unknown>): { mock?: string } => ({
     mock: typeof search.mock === 'string' ? search.mock : undefined,
   }),
-  loader: () => getWeatherSnapshot(),
+  loader: () =>
+    API_BASE
+      ? { cache: {} as WeatherCache, nowMs: Date.now() }
+      : getWeatherSnapshot(),
   component: DashboardPage,
 });
 

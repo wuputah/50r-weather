@@ -7,12 +7,13 @@
     "dev": "vite dev --host 127.0.0.1 --port 8780",
     "dev:worker": "node scripts/dev-worker.mjs",
     "build": "vite build",
+    "build:static": "STATIC_SPA=1 vite build && cp dist/client/_shell.html dist/client/index.html",
     "start": "HOST=127.0.0.1 PORT=8780 node .output/server/index.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "worker:dev": "pnpm --dir worker dev",
-    "worker:deploy": "pnpm --dir worker deploy",
-    "worker:typecheck": "pnpm --dir worker typecheck"
+    "worker:dev": "pnpm --dir worker run dev",
+    "worker:deploy": "pnpm --dir worker run deploy",
+    "worker:typecheck": "pnpm --dir worker run typecheck"
   },
   "dependencies": {
     "@tanstack/react-router": "^1.171.0",
