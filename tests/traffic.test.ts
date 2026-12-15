@@ -239,9 +239,7 @@ describe('server traffic cache & adsb.fi rate-limit safety', () => {
     const p1 = getTrafficSnapshot(mockFetch, () => now, testCfg);
     const p2 = getTrafficSnapshot(mockFetch, () => now, testCfg);
     expect(mockFetch).toHaveBeenCalledTimes(1);
-    expect(mockFetch.mock.calls[0]?.[0]).toBe(
-      'https://opendata.adsb.fi/api/v3/lat/29.8503/lon/-97.6724/dist/50'
-    );
+    expect(mockFetch.mock.calls[0]?.[0]).toBe(ADSB_DEFAULT_API_URL);
 
     resolveFetch(
       new Response(
