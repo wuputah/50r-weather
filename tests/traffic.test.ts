@@ -324,6 +324,7 @@ describe('server traffic cache & adsb.fi rate-limit safety', () => {
     expect(lookupAircraftDescription('b738')).toBe('Boeing 737-800');
     expect(lookupAircraftDescription('C172')).toBe('Cessna 172 Skyhawk');
     expect(lookupAircraftDescription('A169')).toBe('Leonardo AW169');
+    expect(lookupAircraftDescription('P46T')).toBe('Piper PA-46T Malibu Meridian / M500 / M600');
     expect(lookupAircraftDescription('UNKNOWN')).toBe('');
     expect(lookupAircraftDescription(undefined)).toBe('');
   });

@@ -36,6 +36,7 @@ const ICAO_AIRCRAFT_TYPES: Record<string, string> = {
   PA34: 'Piper PA-34 Seneca',
   PA44: 'Piper PA-44 Seminole',
   PA46: 'Piper PA-46 Malibu / Meridian',
+  P46T: 'Piper PA-46T Malibu Meridian / M500 / M600',
 
   // General Aviation — Beechcraft
   BE20: 'Beechcraft King Air 200',
