@@ -1,12 +1,11 @@
-import { FIELD_ELEV_FT } from '~/config/station';
 import { Tile } from '~/components/Tile';
 import {
   classifyWindSeverity,
   computeRunwayCards,
-  condensationAltitude,
   densityAltitude,
   formatWindReadout,
   parseClouds,
+  relativeHumidity,
   resolveWeatherTile,
   windReadoutColor,
   windSeverityArrowColor,
@@ -21,10 +20,6 @@ interface TopMetricsGridProps {
   metar: MetarObservation | null;
   reports: MetarObservation[];
   nowMs: number;
-}
-
-function fmtEstAlt(z: number): string {
-  return z <= FIELD_ELEV_FT ? 'Surface' : `${z.toLocaleString()}'`;
 }
 
 function toFahrenheitLabel(c: number | null | undefined): string | undefined {
@@ -65,7 +60,7 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
       : 'Visibility unavailable'
     : 'Observation unavailable';
 
-  const condAlt = condensationAltitude(metar);
+  const rh = relativeHumidity(metar);
   const tempSecondary = metar ? toFahrenheitLabel(metar.temp) : undefined;
   const dewpSecondary = metar ? toFahrenheitLabel(metar.dewp) : undefined;
 
@@ -79,7 +74,7 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
     ? num(metar.dewp)
       ? [
           num(metar.temp) ? `Spread ${Math.round(metar.temp - metar.dewp)}°C` : '',
-          condAlt !== null ? `Est. cloud base: ${fmtEstAlt(condAlt)}` : '',
+          rh !== null ? `Rel. humidity ${rh}%` : '',
         ]
       : 'Dewpoint unavailable'
     : 'Observation unavailable';

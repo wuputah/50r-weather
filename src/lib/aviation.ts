@@ -204,6 +204,10 @@ export function trend(m: MetarObservation | null | undefined, reports: MetarObse
   return ` • ${arrow} ${d >= 0 ? '+' : ''}${d.toFixed(2)} in 3h`;
 }
 
+function saturationVaporPressure(tempC: number): number {
+  return 6.1121 * Math.pow(10, (7.5 * tempC) / (237.3 + tempC));
+}
+
 export function densityAltitude(m: MetarObservation | null | undefined): number | null {
   if (!num(m?.altim) || !num(m?.temp) || m.altim < 850 || m.altim > 1100 || m.temp < -80 || m.temp > 60) {
     return null;
@@ -212,12 +216,21 @@ export function densityAltitude(m: MetarObservation | null | undefined): number 
   const stationPress = 1013.25 * Math.pow(1 - pressureAlt / 145442.16, 5.25588);
   let vaporPress = 0;
   if (num(m.dewp) && m.dewp >= -80 && m.dewp <= 60) {
-    const dewp = Math.min(m.dewp, m.temp);
-    vaporPress = 6.1121 * Math.pow(10, (7.5 * dewp) / (237.3 + dewp));
+    vaporPress = saturationVaporPressure(Math.min(m.dewp, m.temp));
   }
   const virtualTempK = (m.temp + 273.15) / (1 - (vaporPress / stationPress) * 0.378);
   const densityAlt = 145442.16 * (1 - Math.pow(stationPress / 1013.25 / (virtualTempK / 288.15), 0.234969));
   return Math.round(densityAlt);
+}
+
+/** Estimate relative humidity (%) from temperature and dewpoint using the Magnus-Tetens formula. */
+export function relativeHumidity(m: MetarObservation | null | undefined): number | null {
+  if (!num(m?.temp) || !num(m?.dewp) || m.temp < -80 || m.temp > 60 || m.dewp < -80 || m.dewp > 60) {
+    return null;
+  }
+  const dewp = Math.min(m.dewp, m.temp);
+  const rh = (saturationVaporPressure(dewp) / saturationVaporPressure(m.temp)) * 100;
+  return Math.max(0, Math.min(100, Math.round(rh)));
 }
 
 /** Estimate lifted condensation altitude (ft MSL) from temp/dewpoint spread at 2.5°C/1,000 ft. */

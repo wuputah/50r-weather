@@ -18,6 +18,7 @@ import {
   nextWholeHourMs,
   parseClouds,
   parseReportLines,
+  relativeHumidity,
   resolveWeatherTile,
   selectPrimaryMetar,
   trend,
@@ -111,6 +112,14 @@ describe('altitude & pressure trend math', () => {
     expect(condensationAltitude({ icaoId: 'KHYI', obsTime: 0, temp: 10, dewp: 10 })).toBe(532);
     expect(freezingAltitude({ icaoId: 'KHYI', obsTime: 0, temp: 10 })).toBe(5500);
     expect(freezingAltitude({ icaoId: 'KHYI', obsTime: 0, temp: -2 })).toBe(532);
+  });
+
+  it('computes relative humidity (%) from temperature and dewpoint', () => {
+    expect(relativeHumidity({ icaoId: 'KHYI', obsTime: 0, temp: 20, dewp: 20 })).toBe(100);
+    expect(relativeHumidity({ icaoId: 'KHYI', obsTime: 0, temp: 20, dewp: 10 })).toBe(53);
+    expect(relativeHumidity({ icaoId: 'KHYI', obsTime: 0, temp: 15, dewp: 20 })).toBe(100);
+    expect(relativeHumidity({ icaoId: 'KHYI', obsTime: 0, temp: 20 })).toBeNull();
+    expect(relativeHumidity(null)).toBeNull();
   });
 
   it('computes 3h pressure trend arrows', () => {
