@@ -323,6 +323,7 @@ describe('server traffic cache & adsb.fi rate-limit safety', () => {
     expect(lookupAircraftDescription('B39M')).toBe('Boeing 737 MAX 9');
     expect(lookupAircraftDescription('b738')).toBe('Boeing 737-800');
     expect(lookupAircraftDescription('C172')).toBe('Cessna 172 Skyhawk');
+    expect(lookupAircraftDescription('A169')).toBe('Leonardo AW169');
     expect(lookupAircraftDescription('UNKNOWN')).toBe('');
     expect(lookupAircraftDescription(undefined)).toBe('');
   });

@@ -192,6 +192,7 @@ const ICAO_AIRCRAFT_TYPES: Record<string, string> = {
   EC35: 'Airbus H135 / EC135',
   EC45: 'Airbus H145 / EC145',
   AS50: 'Airbus H125 / AS350',
+  A169: 'Leonardo AW169',
   S76: 'Sikorsky S-76',
   S92: 'Sikorsky S-92',
   H60: 'Sikorsky UH-60 Black Hawk',
