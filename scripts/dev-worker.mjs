@@ -1,4 +1,16 @@
 import { spawn } from 'node:child_process';
+import { networkInterfaces } from 'node:os';
+
+function getLanIp() {
+  for (const addrs of Object.values(networkInterfaces())) {
+    for (const addr of addrs ?? []) {
+      if (addr.family === 'IPv4' && !addr.internal) {
+        return addr.address;
+      }
+    }
+  }
+  return '127.0.0.1';
+}
 
 const children = [];
 
@@ -45,5 +57,7 @@ function shutdown(exitCode = 0) {
 process.on('SIGINT', () => shutdown(0));
 process.on('SIGTERM', () => shutdown(0));
 
-start('worker', 'pnpm', ['--dir', 'worker', 'dev', '--port', '8787']);
-start('app', 'pnpm', ['dev'], { VITE_API_BASE: 'http://127.0.0.1:8787' });
+const apiBase = process.env.VITE_API_BASE || `http://${getLanIp()}:8787`;
+
+start('worker', 'pnpm', ['--dir', 'worker', 'dev', '--ip', '0.0.0.0', '--port', '8787']);
+start('app', 'pnpm', ['dev'], { VITE_API_BASE: apiBase });
