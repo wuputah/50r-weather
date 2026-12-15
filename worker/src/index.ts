@@ -119,12 +119,26 @@ function mergeMetars(bboxObs: MetarObs[], primaryObs: MetarObs[]): MetarObs[] {
 async function handleWeather(): Promise<Response> {
   const nowSec = Date.now() / 1000;
 
-  const fetchJson = async (url: string) => {
+  const fetchJson = async (url: string, requireNonEmpty: boolean) => {
     const r = await fetchUpstream(url, 'application/json');
+    if (requireNonEmpty && r.status === 204) {
+      throw new Error('Empty METAR response (HTTP 204)');
+    }
     const raw = await r.text();
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) throw new Error('Invalid METAR JSON');
+    if (requireNonEmpty && parsed.length === 0) {
+      throw new Error('Empty METAR response');
+    }
     return parsed as MetarObs[];
+  };
+
+  const fetchBboxWithRetry = async (url: string) => {
+    try {
+      return await fetchJson(url, true);
+    } catch {
+      return await fetchJson(url, true);
+    }
   };
 
   const fetchAdvisory = async (url: string) => {
@@ -136,9 +150,9 @@ async function handleWeather(): Promise<Response> {
 
   const [metarRes, tafRes, sigmetRes, airmetRes, tfrRes] = await Promise.allSettled([
     Promise.all([
-      fetchJson(METAR_SOUTH_URL),
-      fetchJson(METAR_NORTH_URL),
-      fetchJson(METAR_PRIMARY_URL).catch(() => [] as MetarObs[]),
+      fetchBboxWithRetry(METAR_SOUTH_URL),
+      fetchBboxWithRetry(METAR_NORTH_URL),
+      fetchJson(METAR_PRIMARY_URL, false).catch(() => [] as MetarObs[]),
     ]).then(([south, north, primary]) => mergeMetars([...south, ...north], primary)),
     fetchUpstream(AWC_TAF_URL, 'text/plain').then(async (r) =>
       (await r.text()).replace(/\r\n/g, '\n').trim()
@@ -168,12 +182,14 @@ async function handleWeather(): Promise<Response> {
     airmetRes.status === 'rejected' &&
     tfrRes.status === 'rejected';
 
+  const noCache = allFailed || metarRes.status === 'rejected';
+
   return new Response(JSON.stringify(body), {
     status: allFailed ? 502 : 200,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': allFailed ? 'no-store' : `public, max-age=${WEATHER_CACHE_TTL_SEC}`,
-      ...(allFailed ? {} : { 'X-Fetched-At': String(Math.floor(nowSec)) }),
+      'Cache-Control': noCache ? 'no-store' : `public, max-age=${WEATHER_CACHE_TTL_SEC}`,
+      ...(noCache ? {} : { 'X-Fetched-At': String(Math.floor(nowSec)) }),
       ...CORS_HEADERS,
     },
   });

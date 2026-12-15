@@ -166,29 +166,44 @@ export function mergeMetarObservations(
   return Array.from(dedup.values());
 }
 
-async function fetchServerFeed(
+export async function fetchServerFeed(
   key: ServerFeedKey,
   spec: FeedSpec,
   signal: AbortSignal
 ): Promise<unknown> {
   if (key === 'metar') {
-    const fetchJson = async (url: string): Promise<MetarObservation[]> => {
+    const fetchJson = async (url: string, requireNonEmpty: boolean): Promise<MetarObservation[]> => {
       const r = await fetchWithTimeout(url, 'application/json', spec.timeoutMs, signal);
+      if (requireNonEmpty && r.status === 204) {
+        throw new Error('Empty METAR response (HTTP 204)');
+      }
       const raw = await r.text();
       const parsed = raw ? JSON.parse(raw) : [];
       if (!Array.isArray(parsed)) {
         throw new Error('Invalid METAR JSON');
       }
+      if (requireNonEmpty && parsed.length === 0) {
+        throw new Error('Empty METAR response');
+      }
       return parsed as MetarObservation[];
+    };
+
+    const fetchBboxWithRetry = async (url: string): Promise<MetarObservation[]> => {
+      try {
+        return await fetchJson(url, true);
+      } catch (err) {
+        if (signal.aborted) throw err;
+        return await fetchJson(url, true);
+      }
     };
 
     const southUrl = `https://aviationweather.gov/api/data/metar?bbox=${METAR_SOUTH_BBOX}&format=json&hours=2`;
     const northUrl = `https://aviationweather.gov/api/data/metar?bbox=${METAR_NORTH_BBOX}&format=json&hours=2`;
 
     const [southObs, northObs, primaryObs] = await Promise.all([
-      fetchJson(southUrl),
-      fetchJson(northUrl),
-      fetchJson(METAR_PRIMARY_HISTORY_URL).catch(() => [] as MetarObservation[]),
+      fetchBboxWithRetry(southUrl),
+      fetchBboxWithRetry(northUrl),
+      fetchJson(METAR_PRIMARY_HISTORY_URL, false).catch(() => [] as MetarObservation[]),
     ]);
     return mergeMetarObservations([...southObs, ...northObs], primaryObs);
   }
