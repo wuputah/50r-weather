@@ -1529,7 +1529,7 @@ function AircraftTooltipContent({ ac }: { ac: TrafficAircraft }) {
   const vertText = formatVerticalRate(ac.vertRateFpm);
   const ageSec = Math.round(ac.seenPosSec);
   const description = ac.description || lookupAircraftDescription(ac.typeCode);
-  const photo = useAircraftPhoto(ac.hex);
+  const photo = useAircraftPhoto(ac.hex, ac.typeCode);
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
@@ -1566,7 +1566,9 @@ function AircraftTooltipContent({ ac }: { ac: TrafficAircraft }) {
             onError={() => setImgFailed(true)}
           />
           {photo.photographer && (
-            <span className="tipphoto-credit">© {photo.photographer}</span>
+            <span className="tipphoto-credit">
+              {photo.isGeneric ? photo.photographer : `© ${photo.photographer}`}
+            </span>
           )}
         </div>
       )}

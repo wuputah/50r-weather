@@ -287,6 +287,7 @@ const ICAO_AIRCRAFT_TYPES: Record<string, string> = {
   C30J: 'Lockheed C-130J Super Hercules',
   C17: 'Boeing C-17 Globemaster III',
   C5M: 'Lockheed C-5M Super Galaxy',
+  A400: 'Airbus A400M Atlas',
   P3: 'Lockheed P-3 Orion',
   P8: 'Boeing P-8 Poseidon',
   K35R: 'Boeing KC-135R Stratotanker',
