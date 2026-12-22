@@ -2,6 +2,7 @@ import {
   ADSB_STALE_MS,
   FIELD_LAT,
   FIELD_LON,
+  NO_METAR_AIRPORT_NAMES,
   RADAR_AIRPORTS,
   RADAR_METAR_RADIUS_NM,
 } from '~/config/station';
@@ -215,7 +216,8 @@ export function stationLabelPos(
   s: ProjectedStation,
   scale: number
 ): { x: number; y: number; align: CanvasTextAlign; baseline: CanvasTextBaseline } {
-  const hasBarb = s.id !== '50R' && s.m && num(s.m.wspd) && s.m.wspd > 0 && num(s.m.wdir);
+  const isNoMetar = s.id in NO_METAR_AIRPORT_NAMES;
+  const hasBarb = !isNoMetar && s.m && num(s.m.wspd) && s.m.wspd > 0 && num(s.m.wdir);
   if (hasBarb && num(s.m?.wdir)) {
     const dir = ((s.m.wdir % 360) + 360) % 360;
     const onRight = dir >= 180;
@@ -226,7 +228,7 @@ export function stationLabelPos(
       baseline: 'alphabetic',
     };
   }
-  const hasCalmRing = s.id !== '50R' && s.m && s.m.wspd === 0;
+  const hasCalmRing = !isNoMetar && s.m && s.m.wspd === 0;
   return {
     x: s.x + (hasCalmRing ? 8 : 6) * scale,
     y: s.y - (hasCalmRing ? 6 : 4) * scale,
@@ -451,7 +453,7 @@ function buildProjectedStations(
     const y = latToWorldY(sLat, world) - top;
     const m = latestByIcao.get(metarId);
     const cat = flightCat(m);
-    const color = id === '50R' ? '#ffdc83' : CAT_COLORS[cat] || '#aab5bf';
+    const color = id in NO_METAR_AIRPORT_NAMES ? '#ffdc83' : CAT_COLORS[cat] || '#aab5bf';
     stations.push({ id, lat: sLat, x, y, m, cat, color });
   }
 
@@ -799,6 +801,7 @@ export interface StationLabelLayout {
 
 const STATION_PRIORITY_ORDER = [
   '50R',
+  '84R',
   'KHYI',
   'KAUS',
   'KSAT',
@@ -820,7 +823,8 @@ function appendStationObstacleBoxes(
   scale: number,
   occupied: ScreenBox[]
 ): void {
-  const hasCalmRing = s.id !== '50R' && s.m && s.m.wspd === 0;
+  const isNoMetar = s.id in NO_METAR_AIRPORT_NAMES;
+  const hasCalmRing = !isNoMetar && s.m && s.m.wspd === 0;
   const dotPad = (hasCalmRing ? 10 : 7) * scale;
   occupied.push({
     x1: s.x - dotPad,
@@ -829,7 +833,7 @@ function appendStationObstacleBoxes(
     y2: s.y + dotPad,
   });
 
-  if (s.id === '50R' || !s.m || !num(s.m.wdir)) return;
+  if (isNoMetar || !s.m || !num(s.m.wdir)) return;
   const barb = computeWindBarbLayout(s.m, scale);
   if (!barb) return;
 
@@ -900,8 +904,9 @@ export function layoutStationLabels(
   });
 
   for (const s of prioritized) {
-    const hasCalmRing = s.id !== '50R' && s.m && s.m.wspd === 0;
-    const hasBarb = s.id !== '50R' && s.m && num(s.m.wspd) && s.m.wspd > 0 && num(s.m.wdir);
+    const isNoMetar = s.id in NO_METAR_AIRPORT_NAMES;
+    const hasCalmRing = !isNoMetar && s.m && s.m.wspd === 0;
+    const hasBarb = !isNoMetar && s.m && num(s.m.wspd) && s.m.wspd > 0 && num(s.m.wdir);
     const preferRight =
       hasBarb && num(s.m?.wdir) ? ((s.m.wdir % 360) + 360) % 360 >= 180 : true;
 
@@ -944,8 +949,17 @@ export function layoutStationLabels(
       y2: slot.y + textH + 0.5,
     }));
 
-    const pickedIdx = placeLabelBox(candidateBoxes, occupied, viewportW, viewportH, 4);
-    if (pickedIdx < 0) continue;
+    let pickedIdx = placeLabelBox(candidateBoxes, occupied, viewportW, viewportH, 4);
+    if (pickedIdx < 0) {
+      const homeInBounds =
+        s.id === '50R' &&
+        s.x >= 4 &&
+        s.x <= viewportW - 4 &&
+        s.y >= 4 &&
+        s.y <= viewportH - 4;
+      if (!homeInBounds) continue;
+      pickedIdx = 0;
+    }
 
     const slot = slots[pickedIdx];
     const placed: PlacedStationLabel = {

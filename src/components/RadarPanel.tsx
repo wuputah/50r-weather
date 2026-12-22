@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FormattedReport } from '~/components/RawReportsSection';
-import { ADSB_STALE_MS, AWC_URL, FIELD_LAT, FIELD_LON } from '~/config/station';
+import {
+  ADSB_STALE_MS,
+  AWC_URL,
+  FIELD_LAT,
+  FIELD_LON,
+  NO_METAR_AIRPORT_NAMES,
+} from '~/config/station';
 import { useTraffic } from '~/hooks/useTraffic';
 import { getActiveSigmets, getActiveTfrs, type ActiveSigmet, type ActiveTfr } from '~/lib/advisories';
 import { useAircraftPhoto } from '~/lib/aircraftPhotos';
@@ -1579,13 +1585,14 @@ function AircraftTooltipContent({ ac }: { ac: TrafficAircraft }) {
 function StationTooltipContent({ hit }: { hit: Extract<HoveredRadarHit, { kind: 'station' }> }) {
   const { s } = hit;
   const m = s.m;
-  if (s.id === '50R' && !m) {
+  const noMetarName = NO_METAR_AIRPORT_NAMES[s.id];
+  if (noMetarName && !m) {
     return (
       <>
         <div className="tiphead">
-          <b>50R</b>
+          <b>{s.id}</b>
         </div>
-        <div className="tipmeta">Lockhart Municipal • No on-field METAR</div>
+        <div className="tipmeta">{noMetarName} • No on-field METAR</div>
       </>
     );
   }

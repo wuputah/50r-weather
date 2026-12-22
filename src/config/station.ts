@@ -22,6 +22,7 @@ export const RUNWAY_ENDS = [
 
 export const RADAR_AIRPORTS: readonly RadarAirport[] = [
   { id: '50R', lat: 29.8503, lon: -97.6724, metarId: '50R' },
+  { id: '84R', lat: 30.0282, lon: -97.167, metarId: '84R' },
   { id: 'KHYI', lat: 29.8936, lon: -97.8647, metarId: 'KHYI' },
   { id: 'KAUS', lat: 30.1945, lon: -97.6699, metarId: 'KAUS' },
   { id: 'KBAZ', lat: 29.7045, lon: -98.0422, metarId: 'KBAZ' },
@@ -33,6 +34,11 @@ export const RADAR_AIRPORTS: readonly RadarAirport[] = [
   { id: '3T5', lat: 29.908, lon: -96.95, metarId: 'K3T5' },
   { id: 'KGYB', lat: 30.1693, lon: -96.98, metarId: 'KGYB' },
 ];
+
+export const NO_METAR_AIRPORT_NAMES: Readonly<Record<string, string>> = {
+  '50R': 'Lockhart Municipal',
+  '84R': 'Smithville Crawford Municipal',
+};
 
 export const AWC_URL =
   'https://aviationweather.gov/gfa/?tab=obs&center=29.8503%2C-97.6724&zoom=8&basemap=vfrChart&autoRefresh=5';

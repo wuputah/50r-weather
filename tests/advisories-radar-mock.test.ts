@@ -226,6 +226,7 @@ describe('radar math & wind barbs', () => {
     expect(proj.W).toBe(768);
     expect(proj.H).toBe(568);
     expect(proj.stations.find((s) => s.id === '50R')?.color).toBe('#ffdc83');
+    expect(proj.stations.find((s) => s.id === '84R')?.color).toBe('#ffdc83');
     expect(proj.stations.find((s) => s.id === 'T20')?.cat).toBe('VFR');
     expect(proj.stations.find((s) => s.id === '3T5')?.cat).toBe('MVFR');
   });

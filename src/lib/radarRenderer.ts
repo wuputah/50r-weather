@@ -1,4 +1,4 @@
-import { RADAR_AIRPORTS } from '~/config/station';
+import { NO_METAR_AIRPORT_NAMES, RADAR_AIRPORTS } from '~/config/station';
 import {
   chooseTileZoom,
   computeRadarVectorScale,
@@ -332,9 +332,9 @@ export function drawRadarScene({
     drawTrafficLayer(ctx, projectedAc, stationLayout.occupied, width, height, zoom, vectorScale);
   }
 
-  // 3. Wind barbs (skip 50R — no on-field METAR)
+  // 3. Wind barbs (skip airports without on-field METARs)
   for (const s of stations) {
-    if (s.id !== '50R') drawWindBarb(ctx, s.x, s.y, s.m, stationScale);
+    if (!(s.id in NO_METAR_AIRPORT_NAMES)) drawWindBarb(ctx, s.x, s.y, s.m, stationScale);
   }
 
   // 4. Station dots
