@@ -24,7 +24,7 @@ export const METAR_STATION_INFO_BBOX = [
 ].join(',');
 
 export const AWC_METAR_CSV_URL = 'https://aviationweather.gov/data/cache/metars.cache.csv';
-export const AWC_STATION_INFO_URL = `https://aviationweather.gov/api/data/stationinfo?bbox=${METAR_STATION_INFO_BBOX}&format=json`;
+export const AWC_STATION_INFO_URL = 'https://aviationweather.gov/data/cache/stations.cache.json';
 
 export const MIN_METAR_STATIONS = 40;
 export const MIN_METAR_RATIO_OF_PREV = 0.6;
@@ -366,6 +366,101 @@ export function extractStationNamesFromSnapshot(
       names[item.icaoId] = item.name;
     }
   }
+  return names;
+}
+
+const STATION_LAT_RE = /"lat":(-?\d+(?:\.\d+)?)/;
+const STATION_LON_RE = /"lon":(-?\d+(?:\.\d+)?)/;
+
+/**
+ * Extracts ICAO station names within the METAR bbox (plus pinned primaries) from
+ * AWC's global `stations.cache.json` (~10k rows, ~1.9 MB). Pre-filters by lat/lon
+ * before `JSON.parse` on each matching object to stay well inside Workers CPU limits.
+ */
+export function parseStationNamesJson(jsonText: string): Record<string, string> {
+  const trimmed = jsonText.trim();
+  if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) {
+    throw new Error('Invalid stations JSON');
+  }
+
+  const names: Record<string, string> = {};
+  const addStation = (rec: Record<string, unknown>) => {
+    const icao = typeof rec.icaoId === 'string' ? rec.icaoId.trim().toUpperCase() : '';
+    const site = typeof rec.site === 'string' ? rec.site.trim() : '';
+    if (!icao || !site) return;
+
+    const isPrimary = PRIMARY_METAR_SET.has(icao);
+    const lat = isNum(rec.lat) ? rec.lat : null;
+    const lon = isNum(rec.lon) ? rec.lon : null;
+    if (
+      !isPrimary &&
+      (lat === null ||
+        lon === null ||
+        lat < METAR_MIN_LAT ||
+        lat > METAR_MAX_LAT ||
+        lon < METAR_MIN_LON ||
+        lon > METAR_MAX_LON)
+    ) {
+      return;
+    }
+
+    const state = typeof rec.state === 'string' ? rec.state.trim() : '';
+    const country = typeof rec.country === 'string' ? rec.country.trim() : '';
+    names[icao] = [site, state, country].filter(Boolean).join(', ');
+  };
+
+  let pos = trimmed.indexOf('{');
+  while (pos !== -1) {
+    const next = trimmed.indexOf('},{', pos);
+    const objEnd = next !== -1 ? next + 1 : trimmed.lastIndexOf('}') + 1;
+    if (objEnd <= pos) break;
+
+    const chunk = trimmed.slice(pos, objEnd);
+    let checkParse = false;
+    for (const primary of PRIMARY_METAR_IDS) {
+      if (chunk.includes(`"${primary}"`)) {
+        checkParse = true;
+        break;
+      }
+    }
+    if (!checkParse) {
+      const latMatch = STATION_LAT_RE.exec(chunk);
+      const lonMatch = STATION_LON_RE.exec(chunk);
+      if (latMatch && lonMatch) {
+        const lat = Number(latMatch[1]);
+        const lon = Number(lonMatch[1]);
+        if (
+          lat >= METAR_MIN_LAT &&
+          lat <= METAR_MAX_LAT &&
+          lon >= METAR_MIN_LON &&
+          lon <= METAR_MAX_LON
+        ) {
+          checkParse = true;
+        }
+      }
+    }
+
+    if (checkParse) {
+      try {
+        const rec = JSON.parse(chunk) as unknown;
+        if (rec && typeof rec === 'object') {
+          addStation(rec as Record<string, unknown>);
+        }
+      } catch {
+        // Fallback to full parse if an unexpected nested object breaks chunking
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (!Array.isArray(parsed)) throw new Error('Invalid stations JSON');
+        for (const item of parsed) {
+          if (item && typeof item === 'object') addStation(item as Record<string, unknown>);
+        }
+        return names;
+      }
+    }
+
+    if (next === -1) break;
+    pos = next + 2;
+  }
+
   return names;
 }
 

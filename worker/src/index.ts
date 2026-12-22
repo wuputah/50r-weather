@@ -8,6 +8,7 @@ import {
   isNum,
   mergeWeatherSnapshot,
   parseMetarCsv,
+  parseStationNamesJson,
   validateMetarObservations,
   type MetarObs,
   type WeatherFeedKey,
@@ -117,32 +118,19 @@ async function loadStationNames(
   try {
     const res = await fetchUpstream(AWC_STATION_INFO_URL, 'application/json');
     if (res.status !== 204) {
-      const parsed = (await res.json()) as unknown;
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const names: Record<string, string> = {};
-        for (const item of parsed) {
-          if (!item || typeof item !== 'object') continue;
-          const rec = item as Record<string, unknown>;
-          const icao = typeof rec.icaoId === 'string' ? rec.icaoId.trim().toUpperCase() : '';
-          const site = typeof rec.site === 'string' ? rec.site.trim() : '';
-          const state = typeof rec.state === 'string' ? rec.state.trim() : '';
-          const country = typeof rec.country === 'string' ? rec.country.trim() : '';
-          if (!icao || !site) continue;
-          names[icao] = [site, state, country].filter(Boolean).join(', ');
-        }
-        if (Object.keys(names).length > 0) {
-          await bucket.put(
-            STATION_NAMES_KEY,
-            JSON.stringify({ updatedAt: nowSec, names } satisfies StationNamesCache),
-            {
-              httpMetadata: {
-                contentType: 'application/json; charset=utf-8',
-                cacheControl: 'private, max-age=3600',
-              },
-            }
-          );
-          return names;
-        }
+      const names = parseStationNamesJson(await res.text());
+      if (Object.keys(names).length > 0) {
+        await bucket.put(
+          STATION_NAMES_KEY,
+          JSON.stringify({ updatedAt: nowSec, names } satisfies StationNamesCache),
+          {
+            httpMetadata: {
+              contentType: 'application/json; charset=utf-8',
+              cacheControl: 'private, max-age=3600',
+            },
+          }
+        );
+        return names;
       }
     }
   } catch (err) {

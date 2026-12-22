@@ -37,7 +37,7 @@ const METAR_STATION_INFO_BBOX = [
 ].join(',');
 
 export const AWC_METAR_CSV_URL = 'https://aviationweather.gov/data/cache/metars.cache.csv';
-export const AWC_STATION_INFO_URL = `https://aviationweather.gov/api/data/stationinfo?bbox=${METAR_STATION_INFO_BBOX}&format=json`;
+export const AWC_STATION_INFO_URL = 'https://aviationweather.gov/data/cache/stations.cache.json';
 export const MIN_METAR_STATIONS = 40;
 export const MIN_METAR_RATIO_OF_PREV = 0.6;
 const ALTIM_INHG_TO_HPA = 33.86389;
@@ -440,9 +440,23 @@ async function ensureStationNames(signal: AbortSignal): Promise<Record<string, s
           const rec = item as Record<string, unknown>;
           const icao = typeof rec.icaoId === 'string' ? rec.icaoId.trim().toUpperCase() : '';
           const site = typeof rec.site === 'string' ? rec.site.trim() : '';
+          if (!icao || !site) continue;
+          const isPrimary = PRIMARY_METAR_SET.has(icao);
+          const lat = typeof rec.lat === 'number' && Number.isFinite(rec.lat) ? rec.lat : null;
+          const lon = typeof rec.lon === 'number' && Number.isFinite(rec.lon) ? rec.lon : null;
+          if (
+            !isPrimary &&
+            (lat === null ||
+              lon === null ||
+              lat < METAR_MIN_LAT ||
+              lat > METAR_MAX_LAT ||
+              lon < METAR_MIN_LON ||
+              lon > METAR_MAX_LON)
+          ) {
+            continue;
+          }
           const state = typeof rec.state === 'string' ? rec.state.trim() : '';
           const country = typeof rec.country === 'string' ? rec.country.trim() : '';
-          if (!icao || !site) continue;
           names[icao] = [site, state, country].filter(Boolean).join(', ');
         }
         if (Object.keys(names).length > 0) {

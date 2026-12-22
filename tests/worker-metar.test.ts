@@ -3,6 +3,7 @@ import {
   MIN_METAR_STATIONS,
   mergeWeatherSnapshot,
   parseMetarCsv,
+  parseStationNamesJson,
   validateMetarObservations,
   type MetarObs,
   type WeatherSnapshotPayload,
@@ -228,5 +229,21 @@ describe('worker snapshot merge fallback', () => {
     expect(merged.allFailed).toBe(true);
     expect(merged.shouldWrite).toBe(false);
     expect(merged.snapshot.metar?.fetched).toBe(1000);
+  });
+});
+
+describe('worker stations.cache.json parser', () => {
+  it('filters to the METAR bbox plus primaries and skips entries without icaoId', () => {
+    const json = JSON.stringify([
+      { id: '42019', icaoId: null, site: 'Freeport 60S', lat: 27.913, lon: -95.353, state: '', country: 'US' },
+      { id: 'KHYI', icaoId: 'KHYI', site: 'San Marcos Muni', lat: 29.89584, lon: -97.86644, state: 'TX', country: 'US' },
+      { id: 'KJFK', icaoId: 'KJFK', site: 'New York/JFK', lat: 40.6413, lon: -73.7781, state: 'NY', country: 'US' },
+      { id: 'KGTU', icaoId: 'KGTU', site: 'Georgetown Muni', lat: 30.6788, lon: -97.6794, state: 'TX', country: 'US' },
+    ]);
+
+    expect(parseStationNamesJson(json)).toEqual({
+      KHYI: 'San Marcos Muni, TX, US',
+      KGTU: 'Georgetown Muni, TX, US',
+    });
   });
 });
