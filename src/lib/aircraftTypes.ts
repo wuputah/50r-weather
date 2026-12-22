@@ -110,6 +110,7 @@ const ICAO_AIRCRAFT_TYPES: Record<string, string> = {
   AC11: 'Rockwell Commander 114',
   AC90: 'Aero Commander 690',
   CC19: 'CubCrafters CC19 XCub',
+  LNC4: 'Lancair IV',
   AT6: 'North American T-6 Texan',
   DC3: 'Douglas DC-3 / C-47',
   P51: 'North American P-51 Mustang',
