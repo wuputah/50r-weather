@@ -1,52 +1,93 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AVIATION_FEEDS, fetchServerFeed } from '../src/server/weatherCache';
+import {
+  AVIATION_FEEDS,
+  MIN_METAR_STATIONS,
+  fetchServerFeed,
+} from '../src/server/weatherCache';
 import type { MetarObservation } from '../src/types/weather';
 
-const SOUTH_OBS: MetarObservation = {
-  icaoId: 'KSSF',
-  obsTime: 1_797_347_700,
-  lat: 29.337,
-  lon: -98.471,
-  fltCat: 'VFR',
-};
+const CSV_HEADER =
+  'raw_text,station_id,observation_time,latitude,longitude,temp_c,dewpoint_c,wind_dir_degrees,wind_speed_kt,wind_gust_kt,visibility_statute_mi,altim_in_hg,sea_level_pressure_mb,corrected,auto,auto_station,maintenance_indicator_on,no_signal,lightning_sensor_off,freezing_rain_sensor_off,present_weather_sensor_off,wx_string,sky_cover,cloud_base_ft_agl,sky_cover,cloud_base_ft_agl,sky_cover,cloud_base_ft_agl,sky_cover,cloud_base_ft_agl,flight_category,three_hr_pressure_tendency_mb,maxT_c,minT_c,maxT24hr_c,minT24hr_c,precip_in,pcp3hr_in,pcp6hr_in,pcp24hr_in,snow_in,vert_vis_ft,metar_type,elevation_m';
 
-const NORTH_OBS: MetarObservation = {
-  icaoId: 'KEDC',
-  obsTime: 1_797_347_700,
-  lat: 30.3975,
-  lon: -97.5664,
-  fltCat: 'VFR',
-};
+function makeCsvRow(id: string, lat: number, lon: number): string {
+  return [
+    `"METAR ${id} 221800Z 18010KT 10SM CLR 20/15 A2968"`,
+    id,
+    '2026-12-22T18:00:00.000Z',
+    String(lat),
+    String(lon),
+    '20',
+    '15',
+    '180',
+    '10',
+    '',
+    '10+',
+    '29.68',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    'CLR',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    'VFR',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    'METAR',
+    '180',
+  ].join(',');
+}
 
-const PRIMARY_OBS: MetarObservation = {
-  icaoId: 'KAUS',
-  obsTime: 1_797_347_700,
-  lat: 30.1945,
-  lon: -97.6699,
-  fltCat: 'VFR',
-};
+function makeCsv(stationCount: number, includePrimary = true): string {
+  const rows: string[] = [CSV_HEADER];
+  let added = 0;
+  if (includePrimary) {
+    rows.push(makeCsvRow('KHYI', 29.8958, -97.8664));
+    added++;
+  }
+  while (added < stationCount) {
+    const id = `K${String(added).padStart(3, '0')}`;
+    rows.push(makeCsvRow(id, 29.85, -97.67));
+    added++;
+  }
+  return rows.join('\n');
+}
 
-describe('server METAR bbox fetch resilience', () => {
+describe('Nitro server METAR CSV fetch resilience', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it('retries once when a METAR bbox returns HTTP 204 and merges both halves', async () => {
-    let northCalls = 0;
+  it('retries once when metars.cache.csv returns HTTP 204 and attaches station names', async () => {
+    let csvCalls = 0;
     const mockFetch = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.includes('ids=')) {
-        return new Response(JSON.stringify([PRIMARY_OBS]), { status: 200 });
-      }
-      if (url.includes('bbox=27.')) {
-        return new Response(JSON.stringify([SOUTH_OBS]), { status: 200 });
-      }
-      if (url.includes('bbox=29.')) {
-        northCalls += 1;
-        if (northCalls === 1) {
+      if (url.includes('metars.cache.csv')) {
+        csvCalls += 1;
+        if (csvCalls === 1) {
           return new Response(null, { status: 204 });
         }
-        return new Response(JSON.stringify([NORTH_OBS]), { status: 200 });
+        return new Response(makeCsv(MIN_METAR_STATIONS + 5), { status: 200 });
       }
       throw new Error(`Unexpected URL: ${url}`);
     });
@@ -55,31 +96,47 @@ describe('server METAR bbox fetch resilience', () => {
     const result = (await fetchServerFeed(
       'metar',
       AVIATION_FEEDS.metar,
-      new AbortController().signal
+      new AbortController().signal,
+      { stationNames: { KHYI: 'San Marcos Muni, TX, US' } }
     )) as MetarObservation[];
 
-    expect(northCalls).toBe(2);
-    expect(result.map((r) => r.icaoId).sort()).toEqual(['KAUS', 'KEDC', 'KSSF']);
+    expect(csvCalls).toBe(2);
+    expect(result.length).toBe(MIN_METAR_STATIONS + 5);
+    expect(result.find((r) => r.icaoId === 'KHYI')?.name).toBe('San Marcos Muni, TX, US');
   });
 
-  it('throws instead of returning partial stations when a METAR bbox stays empty', async () => {
+  it('throws when CSV fails sanity checks (too few stations or sharp drop)', async () => {
     const mockFetch = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.includes('ids=')) {
-        return new Response(JSON.stringify([PRIMARY_OBS]), { status: 200 });
-      }
-      if (url.includes('bbox=27.')) {
-        return new Response(JSON.stringify([SOUTH_OBS]), { status: 200 });
-      }
-      if (url.includes('bbox=29.')) {
-        return new Response('[]', { status: 200 });
+      if (url.includes('metars.cache.csv')) {
+        return new Response(makeCsv(10), { status: 200 });
       }
       throw new Error(`Unexpected URL: ${url}`);
     });
     vi.stubGlobal('fetch', mockFetch);
 
     await expect(
-      fetchServerFeed('metar', AVIATION_FEEDS.metar, new AbortController().signal)
-    ).rejects.toThrow('Empty METAR response');
+      fetchServerFeed('metar', AVIATION_FEEDS.metar, new AbortController().signal, {
+        stationNames: {},
+      })
+    ).rejects.toThrow('METAR sanity check failed');
+  });
+
+  it('throws when station count drops sharply below previous snapshot', async () => {
+    const mockFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('metars.cache.csv')) {
+        return new Response(makeCsv(45), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    await expect(
+      fetchServerFeed('metar', AVIATION_FEEDS.metar, new AbortController().signal, {
+        prevMetarCount: 90,
+        stationNames: {},
+      })
+    ).rejects.toThrow('dropped from 90 to 45');
   });
 });
