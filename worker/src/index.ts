@@ -1,31 +1,20 @@
-export interface Env {
-  ADSB_API_URL?: string;
-  ADSB_API_KEY?: string;
-}
+import {
+  AWC_METAR_CSV_URL,
+  AWC_STATION_INFO_URL,
+  FIELD_LAT,
+  FIELD_LON,
+  WEATHER_FEED_KEYS,
+  extractStationNamesFromSnapshot,
+  isNum,
+  mergeWeatherSnapshot,
+  parseMetarCsv,
+  validateMetarObservations,
+  type MetarObs,
+  type WeatherFeedKey,
+  type WeatherSnapshotPayload,
+} from './metar';
 
 const USER_AGENT = 'LFC-TV clubhouse display';
-
-const FIELD_LAT = 29.8503;
-const FIELD_LON = -97.6724;
-const RADAR_METAR_RADIUS_NM = 150;
-const PRIMARY_METAR_IDS = ['KHYI', 'KAUS', 'KBAZ'] as const;
-const PRIMARY_METAR_SET = new Set<string>(PRIMARY_METAR_IDS);
-
-const METAR_BBOX_MARGIN_NM = RADAR_METAR_RADIUS_NM + 5;
-const METAR_LAT_PAD = METAR_BBOX_MARGIN_NM / 60;
-const METAR_MAX_LAT_RAD =
-  (Math.max(Math.abs(FIELD_LAT - METAR_LAT_PAD), Math.abs(FIELD_LAT + METAR_LAT_PAD)) * Math.PI) /
-  180;
-const METAR_LON_PAD = METAR_BBOX_MARGIN_NM / (60 * Math.max(0.1, Math.cos(METAR_MAX_LAT_RAD)));
-const METAR_MIN_LAT = (FIELD_LAT - METAR_LAT_PAD).toFixed(4);
-const METAR_MID_LAT = FIELD_LAT.toFixed(4);
-const METAR_MAX_LAT = (FIELD_LAT + METAR_LAT_PAD).toFixed(4);
-const METAR_MIN_LON = (FIELD_LON - METAR_LON_PAD).toFixed(4);
-const METAR_MAX_LON = (FIELD_LON + METAR_LON_PAD).toFixed(4);
-
-const METAR_SOUTH_URL = `https://aviationweather.gov/api/data/metar?bbox=${METAR_MIN_LAT},${METAR_MIN_LON},${METAR_MID_LAT},${METAR_MAX_LON}&format=json&hours=2`;
-const METAR_NORTH_URL = `https://aviationweather.gov/api/data/metar?bbox=${METAR_MID_LAT},${METAR_MIN_LON},${METAR_MAX_LAT},${METAR_MAX_LON}&format=json&hours=2`;
-const METAR_PRIMARY_URL = `https://aviationweather.gov/api/data/metar?ids=${PRIMARY_METAR_IDS.join(',')}&format=json&hours=4`;
 
 const AWC_TAF_URL = 'https://aviationweather.gov/api/data/taf?ids=KAUS';
 const AWC_SIGMET_URL = 'https://aviationweather.gov/api/data/airsigmet?format=geojson';
@@ -35,7 +24,12 @@ const FAA_TFR_URL =
 
 const DEFAULT_ADSB_URL = `https://opendata.adsb.fi/api/v3/lat/${FIELD_LAT}/lon/${FIELD_LON}/dist/30`;
 const MAX_POS_AGE_SEC = 60;
-const WEATHER_CACHE_TTL_SEC = 300;
+
+const WEATHER_OBJECT_KEY = 'weather.json';
+const STATION_NAMES_KEY = 'station-names.json';
+const STATION_NAMES_TTL_SEC = 7 * 24 * 60 * 60;
+const WEATHER_EDGE_CACHE_TTL_SEC = 60;
+const WEATHER_CRON_INTERVAL_SEC = 300;
 const TRAFFIC_CACHE_TTL_SEC = 10;
 
 const CORS_HEADERS: Record<string, string> = {
@@ -44,18 +38,19 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Headers': 'Content-Type',
 };
 
-function isNum(v: unknown): v is number {
-  return typeof v === 'number' && Number.isFinite(v);
+interface StationNamesCache {
+  updatedAt: number;
+  names: Record<string, string>;
 }
 
-function distanceNm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const toRad = Math.PI / 180;
-  const dLat = (lat2 - lat1) * toRad;
-  const dLon = (lon2 - lon1) * toRad;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
-  return 2 * 3440.065 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+interface RefreshResult {
+  snapshot: WeatherSnapshotPayload;
+  allFailed: boolean;
+  anySuccess: boolean;
+  fallbacks: WeatherFeedKey[];
+  metarCount: number;
+  durationMs: number;
+  wrote: boolean;
 }
 
 async function fetchUpstream(
@@ -83,77 +78,147 @@ async function fetchUpstream(
   }
 }
 
-interface MetarObs {
-  icaoId?: string;
-  obsTime?: number;
-  lat?: number | null;
-  lon?: number | null;
-  [key: string]: unknown;
+async function readPrevSnapshot(bucket: R2Bucket): Promise<WeatherSnapshotPayload | null> {
+  try {
+    const obj = await bucket.get(WEATHER_OBJECT_KEY);
+    if (!obj) return null;
+    const parsed = (await obj.json()) as unknown;
+    return typeof parsed === 'object' && parsed !== null ? (parsed as WeatherSnapshotPayload) : null;
+  } catch {
+    return null;
+  }
 }
 
-function mergeMetars(bboxObs: MetarObs[], primaryObs: MetarObs[]): MetarObs[] {
-  const dedup = new Map<string, MetarObs>();
-  for (const obs of [...primaryObs, ...bboxObs]) {
-    if (!obs || typeof obs.icaoId !== 'string' || !isNum(obs.obsTime)) continue;
-    const icaoId = obs.icaoId.trim().toUpperCase();
-    if (!icaoId) continue;
-
-    const hasCoords = isNum(obs.lat) && isNum(obs.lon);
-    if (
-      hasCoords &&
-      !PRIMARY_METAR_SET.has(icaoId) &&
-      distanceNm(FIELD_LAT, FIELD_LON, obs.lat!, obs.lon!) > RADAR_METAR_RADIUS_NM
-    ) {
-      continue;
+async function loadStationNames(
+  bucket: R2Bucket,
+  prevSnapshot: WeatherSnapshotPayload | null,
+  nowSec: number
+): Promise<Record<string, string>> {
+  let cached: StationNamesCache | null = null;
+  try {
+    const obj = await bucket.get(STATION_NAMES_KEY);
+    if (obj) {
+      const parsed = (await obj.json()) as Partial<StationNamesCache>;
+      if (parsed && typeof parsed.names === 'object' && parsed.names !== null) {
+        cached = {
+          updatedAt: isNum(parsed.updatedAt) ? parsed.updatedAt : 0,
+          names: parsed.names,
+        };
+      }
     }
+  } catch {
+    cached = null;
+  }
 
-    const key = `${icaoId}:${obs.obsTime}`;
-    const prev = dedup.get(key);
-    if (!prev || (!isNum(prev.lat) && hasCoords)) {
-      dedup.set(key, icaoId === obs.icaoId ? obs : { ...obs, icaoId });
+  if (cached && nowSec - cached.updatedAt < STATION_NAMES_TTL_SEC && Object.keys(cached.names).length > 0) {
+    return cached.names;
+  }
+
+  try {
+    const res = await fetchUpstream(AWC_STATION_INFO_URL, 'application/json');
+    if (res.status !== 204) {
+      const parsed = (await res.json()) as unknown;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const names: Record<string, string> = {};
+        for (const item of parsed) {
+          if (!item || typeof item !== 'object') continue;
+          const rec = item as Record<string, unknown>;
+          const icao = typeof rec.icaoId === 'string' ? rec.icaoId.trim().toUpperCase() : '';
+          const site = typeof rec.site === 'string' ? rec.site.trim() : '';
+          const state = typeof rec.state === 'string' ? rec.state.trim() : '';
+          const country = typeof rec.country === 'string' ? rec.country.trim() : '';
+          if (!icao || !site) continue;
+          names[icao] = [site, state, country].filter(Boolean).join(', ');
+        }
+        if (Object.keys(names).length > 0) {
+          await bucket.put(
+            STATION_NAMES_KEY,
+            JSON.stringify({ updatedAt: nowSec, names } satisfies StationNamesCache),
+            {
+              httpMetadata: {
+                contentType: 'application/json; charset=utf-8',
+                cacheControl: 'private, max-age=3600',
+              },
+            }
+          );
+          return names;
+        }
+      }
+    }
+  } catch (err) {
+    console.log(
+      JSON.stringify({
+        level: 'warn',
+        event: 'station_names_refresh_failed',
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+  }
+
+  return cached?.names ?? extractStationNamesFromSnapshot(prevSnapshot);
+}
+
+async function fetchMetarsFromCsv(
+  prevCount: number,
+  stationNames: Readonly<Record<string, string>>
+): Promise<MetarObs[]> {
+  const attempt = async (): Promise<MetarObs[]> => {
+    const res = await fetchUpstream(AWC_METAR_CSV_URL, 'text/csv, text/plain;q=0.9, */*;q=0.8');
+    if (res.status === 204) {
+      throw new Error('Empty METAR CSV response (HTTP 204)');
+    }
+    const csvText = await res.text();
+    const obs = parseMetarCsv(csvText, stationNames);
+    validateMetarObservations(obs, prevCount);
+    return obs;
+  };
+
+  try {
+    return await attempt();
+  } catch (firstErr) {
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    try {
+      return await attempt();
+    } catch (secondErr) {
+      throw secondErr instanceof Error ? secondErr : firstErr;
     }
   }
-  return Array.from(dedup.values());
 }
 
-async function handleWeather(): Promise<Response> {
-  const nowSec = Date.now() / 1000;
+async function fetchAdvisory(url: string): Promise<{ type: string; features: unknown[] }> {
+  const r = await fetchUpstream(url, 'application/json');
+  if (r.status === 204) return { type: 'FeatureCollection', features: [] };
+  const raw = await r.text();
+  const parsed = raw ? (JSON.parse(raw) as unknown) : { type: 'FeatureCollection', features: [] };
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    (parsed as { type?: unknown }).type !== 'FeatureCollection' ||
+    !Array.isArray((parsed as { features?: unknown }).features)
+  ) {
+    throw new Error('Invalid advisory GeoJSON');
+  }
+  return parsed as { type: string; features: unknown[] };
+}
 
-  const fetchJson = async (url: string, requireNonEmpty: boolean) => {
-    const r = await fetchUpstream(url, 'application/json');
-    if (requireNonEmpty && r.status === 204) {
-      throw new Error('Empty METAR response (HTTP 204)');
-    }
-    const raw = await r.text();
-    const parsed = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(parsed)) throw new Error('Invalid METAR JSON');
-    if (requireNonEmpty && parsed.length === 0) {
-      throw new Error('Empty METAR response');
-    }
-    return parsed as MetarObs[];
-  };
+function getLatestFetchedSec(snapshot: WeatherSnapshotPayload): number {
+  let latest = 0;
+  for (const key of WEATHER_FEED_KEYS) {
+    const f = snapshot[key]?.fetched;
+    if (isNum(f) && f > latest) latest = f;
+  }
+  return latest;
+}
 
-  const fetchBboxWithRetry = async (url: string) => {
-    try {
-      return await fetchJson(url, true);
-    } catch {
-      return await fetchJson(url, true);
-    }
-  };
-
-  const fetchAdvisory = async (url: string) => {
-    const r = await fetchUpstream(url, 'application/json');
-    if (r.status === 204) return { type: 'FeatureCollection', features: [] };
-    const raw = await r.text();
-    return raw ? JSON.parse(raw) : { type: 'FeatureCollection', features: [] };
-  };
+async function refreshWeatherSnapshot(env: Env, trigger: string): Promise<RefreshResult> {
+  const startedMs = Date.now();
+  const nowSec = startedMs / 1000;
+  const prev = await readPrevSnapshot(env.WEATHER_BUCKET);
+  const prevMetarCount = Array.isArray(prev?.metar?.data) ? prev.metar.data.length : 0;
+  const stationNames = await loadStationNames(env.WEATHER_BUCKET, prev, nowSec);
 
   const [metarRes, tafRes, sigmetRes, airmetRes, tfrRes] = await Promise.allSettled([
-    Promise.all([
-      fetchBboxWithRetry(METAR_SOUTH_URL),
-      fetchBboxWithRetry(METAR_NORTH_URL),
-      fetchJson(METAR_PRIMARY_URL, false).catch(() => [] as MetarObs[]),
-    ]).then(([south, north, primary]) => mergeMetars([...south, ...north], primary)),
+    fetchMetarsFromCsv(prevMetarCount, stationNames),
     fetchUpstream(AWC_TAF_URL, 'text/plain').then(async (r) =>
       (await r.text()).replace(/\r\n/g, '\n').trim()
     ),
@@ -162,34 +227,112 @@ async function handleWeather(): Promise<Response> {
     fetchAdvisory(FAA_TFR_URL),
   ]);
 
-  const toEntry = (r: PromiseSettledResult<unknown>) =>
-    r.status === 'fulfilled'
-      ? { data: r.value, fetched: nowSec }
-      : { error: r.reason instanceof Error ? r.reason.message : String(r.reason), fetched: 0 };
+  const merged = mergeWeatherSnapshot(
+    prev,
+    {
+      metar: metarRes,
+      taf: tafRes,
+      sigmet: sigmetRes,
+      airmet: airmetRes,
+      tfr: tfrRes,
+    },
+    nowSec
+  );
 
-  const body = {
-    metar: toEntry(metarRes),
-    taf: toEntry(tafRes),
-    sigmet: toEntry(sigmetRes),
-    airmet: toEntry(airmetRes),
-    tfr: toEntry(tfrRes),
+  if (merged.shouldWrite) {
+    const body = JSON.stringify(merged.snapshot);
+    await env.WEATHER_BUCKET.put(WEATHER_OBJECT_KEY, body, {
+      httpMetadata: {
+        contentType: 'application/json; charset=utf-8',
+        cacheControl: `public, max-age=${WEATHER_EDGE_CACHE_TTL_SEC}`,
+      },
+      customMetadata: {
+        fetchedAt: String(Math.floor(nowSec)),
+      },
+    });
+  }
+
+  const metarCount = Array.isArray(merged.snapshot.metar?.data)
+    ? merged.snapshot.metar.data.length
+    : 0;
+  const durationMs = Date.now() - startedMs;
+
+  const feedSummary: Record<string, string> = {};
+  for (const key of WEATHER_FEED_KEYS) {
+    const entry = merged.snapshot[key];
+    if (entry?.error) {
+      feedSummary[key] = merged.fallbacks.includes(key)
+        ? `fallback:${entry.error}`
+        : `error:${entry.error}`;
+    } else {
+      feedSummary[key] = 'ok';
+    }
+  }
+
+  console.log(
+    JSON.stringify({
+      level: merged.allFailed ? 'error' : merged.fallbacks.length > 0 ? 'warn' : 'info',
+      event: 'weather_snapshot_refresh',
+      trigger,
+      durationMs,
+      metarCount,
+      prevMetarCount,
+      wrote: merged.shouldWrite,
+      fallbacks: merged.fallbacks,
+      feeds: feedSummary,
+    })
+  );
+
+  return {
+    snapshot: merged.snapshot,
+    allFailed: merged.allFailed,
+    anySuccess: merged.anySuccess,
+    fallbacks: merged.fallbacks,
+    metarCount,
+    durationMs,
+    wrote: merged.shouldWrite,
   };
+}
 
-  const allFailed =
-    metarRes.status === 'rejected' &&
-    tafRes.status === 'rejected' &&
-    sigmetRes.status === 'rejected' &&
-    airmetRes.status === 'rejected' &&
-    tfrRes.status === 'rejected';
+async function handleWeather(env: Env): Promise<Response> {
+  const obj = await env.WEATHER_BUCKET.get(WEATHER_OBJECT_KEY);
+  if (obj) {
+    const text = await obj.text();
+    let latestFetchedSec = Number(obj.customMetadata?.fetchedAt);
+    if (!Number.isFinite(latestFetchedSec) || latestFetchedSec <= 0) {
+      try {
+        latestFetchedSec = getLatestFetchedSec(JSON.parse(text) as WeatherSnapshotPayload);
+      } catch {
+        latestFetchedSec = 0;
+      }
+    }
 
-  const noCache = allFailed || metarRes.status === 'rejected';
+    const nowSec = Math.floor(Date.now() / 1000);
+    const remainingSec =
+      latestFetchedSec > 0
+        ? Math.max(0, Math.min(WEATHER_EDGE_CACHE_TTL_SEC, WEATHER_CRON_INTERVAL_SEC - (nowSec - Math.floor(latestFetchedSec))))
+        : WEATHER_EDGE_CACHE_TTL_SEC;
 
-  return new Response(JSON.stringify(body), {
-    status: allFailed ? 502 : 200,
+    return new Response(text, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': `public, max-age=${remainingSec}`,
+        ...(latestFetchedSec > 0 ? { 'X-Fetched-At': String(Math.floor(latestFetchedSec)) } : {}),
+        'X-Source': 'r2',
+        ...CORS_HEADERS,
+      },
+    });
+  }
+
+  // Cold-start seed (e.g. first local `wrangler dev` run before cron has fired)
+  const result = await refreshWeatherSnapshot(env, 'cold_start');
+  return new Response(JSON.stringify(result.snapshot), {
+    status: result.allFailed ? 502 : 200,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': noCache ? 'no-store' : `public, max-age=${WEATHER_CACHE_TTL_SEC}`,
-      ...(noCache ? {} : { 'X-Fetched-At': String(Math.floor(nowSec)) }),
+      'Cache-Control': result.allFailed ? 'no-store' : `public, max-age=${WEATHER_EDGE_CACHE_TTL_SEC}`,
+      'X-Source': 'refresh',
       ...CORS_HEADERS,
     },
   });
@@ -327,6 +470,10 @@ async function handleTraffic(env: Env): Promise<Response> {
 }
 
 export default {
+  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(refreshWeatherSnapshot(env, event.cron || 'scheduled'));
+  },
+
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -340,12 +487,29 @@ export default {
       return new Response('Not Found', { status: 404, headers: CORS_HEADERS });
     }
 
+    if (url.pathname === '/api/weather') {
+      try {
+        const response = await handleWeather(env);
+        return request.method === 'HEAD'
+          ? new Response(null, { status: response.status, headers: response.headers })
+          : response;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return new Response(JSON.stringify({ error: msg }), {
+          status: 502,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            ...CORS_HEADERS,
+          },
+        });
+      }
+    }
+
     const cache = (caches as unknown as { default: Cache }).default;
     const cacheKey = new Request(url.toString(), { method: 'GET' });
     const cached = await cache.match(cacheKey);
     if (cached) {
-      const ttlSec =
-        url.pathname === '/api/weather' ? WEATHER_CACHE_TTL_SEC : TRAFFIC_CACHE_TTL_SEC;
       const fetchedAtSec = Number(cached.headers.get('X-Fetched-At'));
       const dateMs = cached.headers.get('Date') ? Date.parse(cached.headers.get('Date')!) : NaN;
       const originSec =
@@ -355,7 +519,7 @@ export default {
             ? Math.floor(dateMs / 1000)
             : Math.floor(Date.now() / 1000);
       const elapsedSec = Math.max(0, Math.floor(Date.now() / 1000) - originSec);
-      const remainingSec = Math.max(0, ttlSec - elapsedSec);
+      const remainingSec = Math.max(0, TRAFFIC_CACHE_TTL_SEC - elapsedSec);
 
       const headers = new Headers(cached.headers);
       headers.set('Cache-Control', `public, max-age=${remainingSec}`);
@@ -367,8 +531,7 @@ export default {
     }
 
     try {
-      const response =
-        url.pathname === '/api/weather' ? await handleWeather() : await handleTraffic(env);
+      const response = await handleTraffic(env);
 
       if (response.ok) {
         ctx.waitUntil(cache.put(cacheKey, response.clone()));
@@ -389,4 +552,4 @@ export default {
       });
     }
   },
-};
+} satisfies ExportedHandler<Env>;
