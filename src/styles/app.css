@@ -1859,6 +1859,19 @@ body.radarfull #radarbox {
   color: #ffb37a;
 }
 
+.sigmet-click-hint {
+  margin-top: .25em;
+  color: #ff9c9c;
+}
+
+.tfr-modal.sigmet-modal {
+  border-color: rgba(255, 193, 7, 0.55);
+}
+
+.tfr-modal.sigmet-modal-conv {
+  border-color: rgba(255, 82, 82, 0.65);
+}
+
 .tfr-modal-backdrop {
   position: fixed;
   inset: 0;

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { getActiveTfrs } from '../src/lib/advisories';
+import { getActiveSigmets, getActiveTfrs } from '../src/lib/advisories';
 import {
   enrichTfrFeatureCollection,
   isValidTfrNotamId,
@@ -126,6 +126,51 @@ describe('TFR detail parsing and validation', () => {
       lowerAlt: 'SFC',
       upperAlt: "5,000' AGL",
       radiusNm: 2.5,
+    });
+  });
+
+  it('extracts seriesId, tops, movement, office, and rawText for active SIGMETs', () => {
+    const nowMs = Date.parse('2026-12-22T19:10:00.000Z');
+    const cache: WeatherCache = {
+      sigmet: {
+        fetched: nowMs / 1000,
+        data: {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              geometry: {
+                type: 'Polygon',
+                coordinates: [[[-98, 30], [-97, 30], [-97, 31], [-98, 30]]],
+              },
+              properties: {
+                icaoId: 'KKCI',
+                airSigmetType: 'SIGMET',
+                hazard: 'CONVECTIVE',
+                seriesId: '10C',
+                validTimeFrom: '2026-12-22T18:55:00.000Z',
+                validTimeTo: '2026-12-22T19:55:00.000Z',
+                altitudeHi1: 30000,
+                altitudeLow1: null,
+                movementDir: 260,
+                movementSpd: 55,
+                rawAirSigmet: 'CONVECTIVE SIGMET 10C\nAREA EMBD SEV TS.',
+              },
+            },
+          ],
+        },
+      },
+    };
+
+    const active = getActiveSigmets(cache, nowMs);
+    expect(active).toHaveLength(1);
+    expect(active[0]).toMatchObject({
+      seriesId: '10C',
+      office: 'KKCI',
+      level: 'Tops FL300',
+      movement: 'From 260° at 55 kt',
+      rawText: 'CONVECTIVE SIGMET 10C\nAREA EMBD SEV TS.',
+      isConvective: true,
     });
   });
 });

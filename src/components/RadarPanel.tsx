@@ -149,6 +149,7 @@ export function RadarPanel({
   const [stampText, setStampText] = useState('Loading radar…');
   const [hoveredHit, setHoveredHit] = useState<HoveredRadarHit | null>(null);
   const [selectedTfr, setSelectedTfr] = useState<ActiveTfr | null>(null);
+  const [selectedSigmet, setSelectedSigmet] = useState<ActiveSigmet | null>(null);
   const pinnedHitRef = useRef(false);
 
   const traffic = useTraffic({
@@ -1222,7 +1223,13 @@ export function RadarPanel({
         if (hit?.kind === 'tfr') {
           pinnedHitRef.current = false;
           updateHoveredHit(null);
+          setSelectedSigmet(null);
           setSelectedTfr(hit.tfr);
+        } else if (hit?.kind === 'sigmet') {
+          pinnedHitRef.current = false;
+          updateHoveredHit(null);
+          setSelectedTfr(null);
+          setSelectedSigmet(hit.sigmet);
         } else {
           pinnedHitRef.current = e.pointerType !== 'mouse' && Boolean(hit);
           rb.style.cursor = hit ? 'pointer' : '';
@@ -1540,6 +1547,14 @@ export function RadarPanel({
           onClose={() => setSelectedTfr(null)}
         />
       )}
+
+      {selectedSigmet && (
+        <SigmetDetailModal
+          sigmet={selectedSigmet}
+          sleepActive={sleepActive}
+          onClose={() => setSelectedSigmet(null)}
+        />
+      )}
     </section>
   );
 }
@@ -1655,18 +1670,158 @@ function SigmetTooltipContent({ sigmet }: { sigmet: ActiveSigmet }) {
   return (
     <>
       <div className="tiphead">
-        <b>SIGMET</b>
+        <b>{sigmet.seriesId ? `SIGMET ${sigmet.seriesId}` : 'SIGMET'}</b>
         <span className="typebadge">{sigmet.label}</span>
       </div>
       <div className="tipaircraft">
-        {sigmet.level && <div>Levels {sigmet.level}</div>}
+        {sigmet.level && <div>{sigmet.level}</div>}
+        {sigmet.movement && <div>Moving {sigmet.movement.toLowerCase()}</div>}
         {(fromText || toText) && (
           <div className="tipmeta">
             Valid {fromText ?? '—'} – {toText ?? '—'}
           </div>
         )}
+        <div className="tipmeta sigmet-click-hint">Click for full text</div>
       </div>
     </>
+  );
+}
+
+interface SigmetDetailModalProps {
+  sigmet: ActiveSigmet;
+  sleepActive: boolean;
+  onClose: () => void;
+}
+
+function SigmetDetailModal({ sigmet, sleepActive, onClose }: SigmetDetailModalProps) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const fromText =
+    sigmet.validFromSec !== undefined
+      ? `${localTime(sigmet.validFromSec * 1000)} ${tzAbbr(sigmet.validFromSec * 1000)}`
+      : null;
+  const toText =
+    sigmet.validToSec !== undefined
+      ? `${localTime(sigmet.validToSec * 1000)} ${tzAbbr(sigmet.validToSec * 1000)}`
+      : null;
+
+  useEffect(() => {
+    if (sleepActive) onCloseRef.current();
+  }, [sleepActive]);
+
+  useEffect(() => {
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const resetIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        onCloseRef.current();
+      }, TFR_MODAL_IDLE_TIMEOUT_MS);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCloseRef.current();
+        return;
+      }
+      resetIdle();
+    };
+
+    resetIdle();
+    window.addEventListener('pointermove', resetIdle, { passive: true });
+    window.addEventListener('pointerdown', resetIdle, { passive: true });
+    window.addEventListener('wheel', resetIdle, { passive: true });
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      window.removeEventListener('pointermove', resetIdle);
+      window.removeEventListener('pointerdown', resetIdle);
+      window.removeEventListener('wheel', resetIdle);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  return (
+    <div
+      className="tfr-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="sigmet-modal-title"
+      onClick={onClose}
+    >
+      <div
+        className={`tfr-modal ${sigmet.isConvective ? 'sigmet-modal-conv' : 'sigmet-modal'}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="tfr-modal-head">
+          <div className="tfr-modal-title-row">
+            <h3 id="sigmet-modal-title">
+              {sigmet.seriesId ? `SIGMET ${sigmet.seriesId}` : 'SIGMET'}
+            </h3>
+            <span className="typebadge">{sigmet.label}</span>
+          </div>
+          <button
+            type="button"
+            className="tfr-modal-close"
+            aria-label="Close SIGMET details"
+            title="Close"
+            onClick={onClose}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M4 4l8 8" />
+              <path d="M12 4l-8 8" />
+            </svg>
+          </button>
+        </div>
+
+        {(sigmet.level || sigmet.movement || fromText || toText || sigmet.office) && (
+          <div className="tfr-modal-meta">
+            <div className="tfr-modal-details">
+              {sigmet.level && <span>{sigmet.level}</span>}
+              {sigmet.movement && <span>Movement: {sigmet.movement}</span>}
+              {(fromText || toText) && (
+                <span>
+                  Valid: {fromText ?? '—'} – {toText ?? '—'}
+                </span>
+              )}
+              {sigmet.office && <span>Issued by {sigmet.office}</span>}
+            </div>
+          </div>
+        )}
+
+        <div
+          className="tfr-modal-body"
+          onScroll={() => {
+            window.dispatchEvent(new Event('pointermove'));
+          }}
+        >
+          {sigmet.rawText ? (
+            <pre className="tfr-modal-notam">{sigmet.rawText}</pre>
+          ) : (
+            <div className="tfr-modal-state">Full SIGMET text unavailable.</div>
+          )}
+        </div>
+
+        <div className="tfr-modal-foot">
+          <small>Auto-closes after 2 min of inactivity</small>
+          <a
+            href="https://aviationweather.gov/gfa/?tab=sigmet"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            AWC SIGMETs →
+          </a>
+        </div>
+      </div>
+    </div>
   );
 }
 

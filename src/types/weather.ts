@@ -71,6 +71,16 @@ export interface GeoJsonFeature {
     top?: string | number | null;
     minFt?: string | number | null;
     maxFt?: string | number | null;
+    altitudeLow1?: number | null;
+    altitudeLow2?: number | null;
+    altitudeHi1?: number | null;
+    altitudeHi2?: number | null;
+    movementDir?: number | null;
+    movementSpd?: number | null;
+    seriesId?: string | null;
+    alphaChar?: string | null;
+    icaoId?: string | null;
+    rawAirSigmet?: string | null;
     validTimeFrom?: number | string;
     validTimeTo?: number | string;
     validTime?: number | string;

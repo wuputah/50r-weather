@@ -15,10 +15,14 @@ export interface AdvisoriesResult {
 export interface ActiveSigmet {
   id: string;
   hazard: string;
+  seriesId?: string;
+  office?: string;
   severity?: string;
   qualifier?: string;
   label: string;
   level?: string;
+  movement?: string;
+  rawText?: string;
   validFromSec?: number;
   validToSec?: number;
   isConvective: boolean;
@@ -260,24 +264,59 @@ export function getActiveSigmets(data: WeatherCache, nowMs = Date.now()): Active
       r.severity,
       r.qualifier
     ) || 'SIGMET';
-    const levelParts = [r.base ?? r.minFt, r.top ?? r.maxFt].filter(
-      (x) => x != null && String(x).trim() !== ''
-    );
-    const level = levelParts.length ? levelParts.join('–') : undefined;
+    const formatSigmetAlt = (ft: unknown): string | null => {
+      if (ft == null || String(ft).trim() === '') return null;
+      const val = Number(ft);
+      if (!Number.isFinite(val)) return String(ft).trim();
+      if (val >= 18_000) return `FL${Math.round(val / 100)}`;
+      if (val === 0) return 'SFC';
+      return `${Math.round(val).toLocaleString()}'`;
+    };
+    const lowRaw = r.base ?? r.minFt ?? r.altitudeLow1 ?? r.altitudeLow2;
+    const hiRaw = r.top ?? r.maxFt ?? r.altitudeHi1 ?? r.altitudeHi2;
+    const lowText = formatSigmetAlt(lowRaw);
+    const hiText = formatSigmetAlt(hiRaw);
+    const level =
+      lowText && hiText
+        ? `${lowText}–${hiText}`
+        : hiText
+          ? `Tops ${hiText}`
+          : lowText
+            ? `From ${lowText}`
+            : undefined;
+
+    const movement =
+      num(r.movementSpd) && r.movementSpd === 0
+        ? 'Stationary'
+        : num(r.movementDir) && num(r.movementSpd)
+          ? `From ${String(Math.round(r.movementDir)).padStart(3, '0')}° at ${Math.round(r.movementSpd)} kt`
+          : undefined;
+    const seriesId =
+      typeof r.seriesId === 'string' && r.seriesId.trim() ? r.seriesId.trim() : undefined;
+    const office =
+      typeof r.icaoId === 'string' && r.icaoId.trim() ? r.icaoId.trim() : undefined;
+    const rawText =
+      typeof r.rawAirSigmet === 'string' && r.rawAirSigmet.trim()
+        ? r.rawAirSigmet.replace(/\r\n/g, '\n').trim()
+        : undefined;
     const isConvective = /CONV|TS|THUNDER/i.test(hazard);
 
     const firstPt = rings[0][0];
-    const id = `${label}|${level ?? ''}|${firstPt[0].toFixed(3)},${firstPt[1].toFixed(3)}|${num(start) ? start : ''}`;
+    const id = `${seriesId ?? label}|${level ?? ''}|${firstPt[0].toFixed(3)},${firstPt[1].toFixed(3)}|${num(start) ? start : ''}`;
     if (seen.has(id)) continue;
     seen.add(id);
 
     result.push({
       id,
       hazard,
+      seriesId,
+      office,
       severity: typeof r.severity === 'string' ? r.severity : undefined,
       qualifier: typeof r.qualifier === 'string' ? r.qualifier : undefined,
       label,
       level,
+      movement,
+      rawText,
       validFromSec: num(start) ? start : undefined,
       validToSec: num(end) ? end : undefined,
       isConvective,
