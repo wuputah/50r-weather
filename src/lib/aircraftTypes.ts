@@ -99,6 +99,7 @@ const ICAO_AIRCRAFT_TYPES: Record<string, string> = {
   HU16: 'Grumman HU-16 Albatross',
   PC12: 'Pilatus PC-12',
   PC24: 'Pilatus PC-24',
+  P180: 'Piaggio P.180 Avanti',
   TBM7: 'Daher TBM 700',
   TBM8: 'Daher TBM 850',
   TBM9: 'Daher TBM 900/940',
