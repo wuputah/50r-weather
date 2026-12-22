@@ -6,6 +6,7 @@ import {
   RADAR_METAR_RADIUS_NM,
 } from '~/config/station';
 import { distanceNm } from '~/lib/radarMath';
+import { enrichTfrFeatureCollection } from '~/server/tfrDetail';
 import type { AdvisoryFeatureCollection, MetarObservation, WeatherCache } from '~/types/weather';
 
 export type ServerFeedKey = 'metar' | 'taf' | 'sigmet' | 'airmet' | 'tfr';
@@ -476,6 +477,7 @@ async function ensureStationNames(signal: AbortSignal): Promise<Record<string, s
 
 export interface FetchServerFeedOptions {
   prevMetarCount?: number;
+  prevTfr?: AdvisoryFeatureCollection | null;
   stationNames?: Readonly<Record<string, string>>;
 }
 
@@ -538,6 +540,22 @@ export async function fetchServerFeed(
     throw new Error('Invalid advisory GeoJSON');
   }
 
+  if (key === 'tfr') {
+    return enrichTfrFeatureCollection(
+      data as AdvisoryFeatureCollection,
+      options?.prevTfr,
+      async (xmlUrl) => {
+        const xmlRes = await fetchWithTimeout(
+          xmlUrl,
+          'application/xml, text/xml;q=0.9, */*;q=0.8',
+          spec.timeoutMs,
+          signal
+        );
+        return await xmlRes.text();
+      }
+    );
+  }
+
   return data;
 }
 
@@ -561,13 +579,16 @@ async function pollOne(key: ServerFeedKey, spec: FeedSpec): Promise<void> {
   let nextDelay = spec.intervalMs;
   try {
     const prevMetar = rt.cache.metar?.data;
+    const prevTfr = rt.cache.tfr?.data;
     const data = await fetchServerFeed(
       key,
       spec,
       rt.abortController.signal,
       key === 'metar' && Array.isArray(prevMetar)
         ? { prevMetarCount: prevMetar.length }
-        : undefined
+        : key === 'tfr' && prevTfr
+          ? { prevTfr }
+          : undefined
     );
     (rt.cache as Record<string, unknown>)[key] = {
       data,

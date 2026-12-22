@@ -32,6 +32,13 @@ export interface ActiveTfr {
   title?: string;
   state?: string;
   facility?: string;
+  localName?: string;
+  issued?: string;
+  effective?: string;
+  expires?: string;
+  lowerAlt?: string;
+  upperAlt?: string;
+  radiusNm?: number;
   rings: Array<Array<[number, number]>>;
 }
 
@@ -306,6 +313,18 @@ export function getActiveTfrs(data: WeatherCache, nowMs = Date.now()): ActiveTfr
       typeof r.CNS_LOCATION_ID === 'string' && r.CNS_LOCATION_ID.trim()
         ? r.CNS_LOCATION_ID.trim()
         : undefined;
+    const localName =
+      typeof r.localName === 'string' && r.localName.trim() ? r.localName.trim() : undefined;
+    const issued = typeof r.issued === 'string' && r.issued.trim() ? r.issued.trim() : undefined;
+    const effective =
+      typeof r.effective === 'string' && r.effective.trim() ? r.effective.trim() : undefined;
+    const expires =
+      typeof r.expires === 'string' && r.expires.trim() ? r.expires.trim() : undefined;
+    const lowerAlt =
+      typeof r.lowerAlt === 'string' && r.lowerAlt.trim() ? r.lowerAlt.trim() : undefined;
+    const upperAlt =
+      typeof r.upperAlt === 'string' && r.upperAlt.trim() ? r.upperAlt.trim() : undefined;
+    const radiusNm = num(r.radiusNm) && r.radiusNm > 0 ? r.radiusNm : undefined;
 
     const firstPt = rings[0][0];
     const id = `${notamId}|${firstPt[0].toFixed(3)},${firstPt[1].toFixed(3)}`;
@@ -319,6 +338,13 @@ export function getActiveTfrs(data: WeatherCache, nowMs = Date.now()): ActiveTfr
       title,
       state,
       facility,
+      localName,
+      issued,
+      effective,
+      expires,
+      lowerAlt,
+      upperAlt,
+      radiusNm,
       rings,
     });
   }

@@ -148,6 +148,7 @@ export function RadarPanel({
   const [trafficFilter, setTrafficFilter] = useState<TrafficFilterMode>('low');
   const [stampText, setStampText] = useState('Loading radar…');
   const [hoveredHit, setHoveredHit] = useState<HoveredRadarHit | null>(null);
+  const [selectedTfr, setSelectedTfr] = useState<ActiveTfr | null>(null);
   const pinnedHitRef = useRef(false);
 
   const traffic = useTraffic({
@@ -1218,9 +1219,15 @@ export function RadarPanel({
         }
       } else if (!cancelled && !wasDraggedRef.current) {
         const hit = findHitAtPoint(rb, e.clientX, e.clientY);
-        pinnedHitRef.current = e.pointerType !== 'mouse' && Boolean(hit);
-        rb.style.cursor = hit ? 'pointer' : '';
-        updateHoveredHit(hit);
+        if (hit?.kind === 'tfr') {
+          pinnedHitRef.current = false;
+          updateHoveredHit(null);
+          setSelectedTfr(hit.tfr);
+        } else {
+          pinnedHitRef.current = e.pointerType !== 'mouse' && Boolean(hit);
+          rb.style.cursor = hit ? 'pointer' : '';
+          updateHoveredHit(hit);
+        }
       }
 
       velocitySamplesRef.current = [];
@@ -1525,6 +1532,14 @@ export function RadarPanel({
               : `IEM NEXRAD · ${RADAR_RANGE_RINGS_NM.join('/')} NM rings`}
         </small>
       </div>
+
+      {selectedTfr && (
+        <TfrDetailModal
+          tfr={selectedTfr}
+          sleepActive={sleepActive}
+          onClose={() => setSelectedTfr(null)}
+        />
+      )}
     </section>
   );
 }
@@ -1655,22 +1670,247 @@ function SigmetTooltipContent({ sigmet }: { sigmet: ActiveSigmet }) {
   );
 }
 
-function TfrTooltipContent({ tfr }: { tfr: ActiveTfr }) {
+const TFR_MODAL_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
+
+function formatTfrDateTime(iso: string | undefined): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  const datePart = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Chicago',
+    month: 'short',
+    day: 'numeric',
+  }).format(ms);
+  return `${datePart} ${localTime(ms / 1000)} ${tzAbbr(ms)}`;
+}
+
+function getTfrSummary(tfr: ActiveTfr, nowMs = Date.now()) {
+  const altRange =
+    tfr.lowerAlt && tfr.upperAlt
+      ? `${tfr.lowerAlt} – ${tfr.upperAlt}`
+      : tfr.upperAlt
+        ? `Up to ${tfr.upperAlt}`
+        : tfr.lowerAlt
+          ? `From ${tfr.lowerAlt}`
+          : null;
+
+  const effMs = tfr.effective ? Date.parse(tfr.effective) : NaN;
+  const expMs = tfr.expires ? Date.parse(tfr.expires) : NaN;
+  let statusLabel: 'Active' | 'Scheduled' | 'Expired' | null = null;
+  if (Number.isFinite(effMs) && Number.isFinite(expMs)) {
+    if (nowMs < effMs) statusLabel = 'Scheduled';
+    else if (nowMs > expMs) statusLabel = 'Expired';
+    else statusLabel = 'Active';
+  } else if (Number.isFinite(effMs)) {
+    statusLabel = nowMs < effMs ? 'Scheduled' : 'Active';
+  }
+
+  const effText = formatTfrDateTime(tfr.effective);
+  const expText = formatTfrDateTime(tfr.expires);
+  const timeRange =
+    effText || expText ? `${effText ?? '—'} – ${expText ?? 'Until further notice'}` : null;
+
+  const displayTitle = tfr.localName || tfr.title;
   const metaParts = [
+    tfr.radiusNm ? `${tfr.radiusNm} NM radius` : null,
     tfr.facility ? `ARTCC ${tfr.facility}` : null,
-    tfr.state ? tfr.state : null,
+    tfr.state || null,
   ].filter(Boolean);
+
+  return { altRange, statusLabel, timeRange, displayTitle, metaParts };
+}
+
+function TfrTooltipContent({ tfr }: { tfr: ActiveTfr }) {
+  const { altRange, statusLabel, timeRange, displayTitle, metaParts } = getTfrSummary(tfr);
 
   return (
     <>
       <div className="tiphead">
         <b>TFR {tfr.notamId}</b>
         {tfr.legal && <span className="typebadge">{tfr.legal}</span>}
+        {statusLabel && (
+          <span className={`flightbadge tfr-status-${statusLabel.toLowerCase()}`}>
+            {statusLabel}
+          </span>
+        )}
       </div>
       <div className="tipaircraft">
-        {tfr.title && <div>{tfr.title}</div>}
+        {displayTitle && <div>{displayTitle}</div>}
+        {altRange && <div>Altitude {altRange}</div>}
+        {timeRange && <div className="tipmeta">{timeRange}</div>}
         {metaParts.length > 0 && <div className="tipmeta">{metaParts.join(' · ')}</div>}
+        <div className="tipmeta tfr-click-hint">Click for full NOTAM</div>
       </div>
     </>
+  );
+}
+
+interface TfrDetailModalProps {
+  tfr: ActiveTfr;
+  sleepActive: boolean;
+  onClose: () => void;
+}
+
+function TfrDetailModal({ tfr, sleepActive, onClose }: TfrDetailModalProps) {
+  const [text, setText] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const faaUrl = `https://tfr.faa.gov/tfr3/?page=detail_${tfr.notamId.replace('/', '_')}.html`;
+  const { altRange, statusLabel, timeRange, displayTitle, metaParts } = getTfrSummary(tfr);
+
+  // Close when screen sleeps
+  useEffect(() => {
+    if (sleepActive) onCloseRef.current();
+  }, [sleepActive]);
+
+  // Auto-close after 2 minutes of inactivity and on Escape
+  useEffect(() => {
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const resetIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        onCloseRef.current();
+      }, TFR_MODAL_IDLE_TIMEOUT_MS);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCloseRef.current();
+        return;
+      }
+      resetIdle();
+    };
+
+    resetIdle();
+    window.addEventListener('pointermove', resetIdle, { passive: true });
+    window.addEventListener('pointerdown', resetIdle, { passive: true });
+    window.addEventListener('wheel', resetIdle, { passive: true });
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      window.removeEventListener('pointermove', resetIdle);
+      window.removeEventListener('pointerdown', resetIdle);
+      window.removeEventListener('wheel', resetIdle);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  // Fetch full NOTAM text on demand via Worker/Nitro proxy
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    setText(null);
+
+    const load = async () => {
+      try {
+        const res = await fetch(
+          `${API_BASE}/api/tfr?id=${encodeURIComponent(tfr.notamId)}`,
+          { headers: { Accept: 'application/json' }, signal: controller.signal }
+        );
+        const payload = (await res.json()) as { text?: string; error?: string };
+        if (controller.signal.aborted) return;
+        if (!res.ok || !payload.text) {
+          throw new Error(payload.error || `HTTP ${res.status}`);
+        }
+        setText(payload.text);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void load();
+    return () => controller.abort();
+  }, [tfr.notamId]);
+
+  return (
+    <div
+      className="tfr-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="tfr-modal-title"
+      onClick={onClose}
+    >
+      <div className="tfr-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="tfr-modal-head">
+          <div className="tfr-modal-title-row">
+            <h3 id="tfr-modal-title">TFR {tfr.notamId}</h3>
+            {tfr.legal && <span className="typebadge">{tfr.legal}</span>}
+            {statusLabel && (
+              <span className={`flightbadge tfr-status-${statusLabel.toLowerCase()}`}>
+                {statusLabel}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="tfr-modal-close"
+            aria-label="Close TFR details"
+            title="Close"
+            onClick={onClose}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M4 4l8 8" />
+              <path d="M12 4l-8 8" />
+            </svg>
+          </button>
+        </div>
+
+        {(displayTitle || altRange || timeRange || metaParts.length > 0) && (
+          <div className="tfr-modal-meta">
+            {displayTitle && <div className="tfr-modal-subtitle">{displayTitle}</div>}
+            <div className="tfr-modal-details">
+              {altRange && <span>Altitude: {altRange}</span>}
+              {timeRange && <span>Effective: {timeRange}</span>}
+              {metaParts.length > 0 && <span>{metaParts.join(' · ')}</span>}
+            </div>
+          </div>
+        )}
+
+        <div
+          className="tfr-modal-body"
+          onScroll={() => {
+            window.dispatchEvent(new Event('pointermove'));
+          }}
+        >
+          {loading ? (
+            <div className="tfr-modal-state">Loading full NOTAM text…</div>
+          ) : error ? (
+            <div className="tfr-modal-state error">
+              <div>Unable to load NOTAM text ({error}).</div>
+              <a href={faaUrl} target="_blank" rel="noopener noreferrer">
+                View on FAA TFR website →
+              </a>
+            </div>
+          ) : (
+            <pre className="tfr-modal-notam">{text}</pre>
+          )}
+        </div>
+
+        <div className="tfr-modal-foot">
+          <small>Auto-closes after 2 min of inactivity</small>
+          <a href={faaUrl} target="_blank" rel="noopener noreferrer">
+            FAA Official Detail →
+          </a>
+        </div>
+      </div>
+    </div>
   );
 }

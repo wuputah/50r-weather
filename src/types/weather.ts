@@ -82,6 +82,13 @@ export interface GeoJsonFeature {
     LAST_MODIFICATION_DATETIME?: string;
     STATE?: string;
     LEGAL?: string;
+    localName?: string;
+    issued?: string;
+    effective?: string;
+    expires?: string;
+    lowerAlt?: string;
+    upperAlt?: string;
+    radiusNm?: number;
   };
 }
 

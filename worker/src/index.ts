@@ -14,6 +14,13 @@ import {
   type WeatherFeedKey,
   type WeatherSnapshotPayload,
 } from './metar';
+import {
+  enrichTfrFeatureCollection,
+  isValidTfrNotamId,
+  tfrNotamTextUrl,
+  tfrWebDetailUrl,
+  type FeatureCollectionLike,
+} from './tfr';
 
 const USER_AGENT = 'LFC-TV clubhouse display';
 
@@ -32,6 +39,7 @@ const STATION_NAMES_TTL_SEC = 7 * 24 * 60 * 60;
 const WEATHER_EDGE_CACHE_TTL_SEC = 60;
 const WEATHER_CRON_INTERVAL_SEC = 300;
 const TRAFFIC_CACHE_TTL_SEC = 10;
+const TFR_TEXT_CACHE_TTL_SEC = 600;
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -205,6 +213,21 @@ async function refreshWeatherSnapshot(env: Env, trigger: string): Promise<Refres
   const prevMetarCount = Array.isArray(prev?.metar?.data) ? prev.metar.data.length : 0;
   const stationNames = await loadStationNames(env.WEATHER_BUCKET, prev, nowSec);
 
+  const prevTfr =
+    prev?.tfr?.data &&
+    typeof prev.tfr.data === 'object' &&
+    (prev.tfr.data as { type?: unknown }).type === 'FeatureCollection'
+      ? (prev.tfr.data as FeatureCollectionLike)
+      : null;
+
+  const fetchEnrichedTfrs = async (): Promise<FeatureCollectionLike> => {
+    const fc = (await fetchAdvisory(FAA_TFR_URL)) as FeatureCollectionLike;
+    return enrichTfrFeatureCollection(fc, prevTfr, async (url) => {
+      const r = await fetchUpstream(url, 'application/xml, text/xml;q=0.9, */*;q=0.8');
+      return await r.text();
+    });
+  };
+
   const [metarRes, tafRes, sigmetRes, airmetRes, tfrRes] = await Promise.allSettled([
     fetchMetarsFromCsv(prevMetarCount, stationNames),
     fetchUpstream(AWC_TAF_URL, 'text/plain').then(async (r) =>
@@ -212,7 +235,7 @@ async function refreshWeatherSnapshot(env: Env, trigger: string): Promise<Refres
     ),
     fetchAdvisory(AWC_SIGMET_URL),
     fetchAdvisory(AWC_AIRMET_URL),
-    fetchAdvisory(FAA_TFR_URL),
+    fetchEnrichedTfrs(),
   ]);
 
   const merged = mergeWeatherSnapshot(
@@ -457,6 +480,55 @@ async function handleTraffic(env: Env): Promise<Response> {
   });
 }
 
+async function handleTfrDetail(notamId: string | null): Promise<Response> {
+  if (!isValidTfrNotamId(notamId)) {
+    return new Response(JSON.stringify({ error: 'Invalid TFR NOTAM id' }), {
+      status: 400,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        ...CORS_HEADERS,
+      },
+    });
+  }
+
+  const trimmed = notamId.trim();
+  const res = await fetchUpstream(tfrNotamTextUrl(trimmed), 'application/json');
+  if (res.status === 204) {
+    return new Response(
+      JSON.stringify({ notamId: trimmed, text: '', url: tfrWebDetailUrl(trimmed) }),
+      {
+        status: 404,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          ...CORS_HEADERS,
+        },
+      }
+    );
+  }
+
+  const payload = (await res.json()) as unknown;
+  const entry = Array.isArray(payload) ? (payload[0] as Record<string, unknown> | undefined) : undefined;
+  const text = typeof entry?.text === 'string' ? entry.text.replace(/\r\n/g, '\n').trim() : '';
+
+  return new Response(
+    JSON.stringify({
+      notamId: trimmed,
+      text,
+      url: tfrWebDetailUrl(trimmed),
+    }),
+    {
+      status: text ? 200 : 404,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': text ? `public, max-age=${TFR_TEXT_CACHE_TTL_SEC}` : 'no-store',
+        ...CORS_HEADERS,
+      },
+    }
+  );
+}
+
 export default {
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(refreshWeatherSnapshot(env, event.cron || 'scheduled'));
@@ -471,13 +543,48 @@ export default {
     }
 
     const url = new URL(request.url);
-    if (url.pathname !== '/api/weather' && url.pathname !== '/api/traffic') {
+    if (
+      url.pathname !== '/api/weather' &&
+      url.pathname !== '/api/traffic' &&
+      url.pathname !== '/api/tfr'
+    ) {
       return new Response('Not Found', { status: 404, headers: CORS_HEADERS });
     }
 
     if (url.pathname === '/api/weather') {
       try {
         const response = await handleWeather(env);
+        return request.method === 'HEAD'
+          ? new Response(null, { status: response.status, headers: response.headers })
+          : response;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return new Response(JSON.stringify({ error: msg }), {
+          status: 502,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            ...CORS_HEADERS,
+          },
+        });
+      }
+    }
+
+    if (url.pathname === '/api/tfr') {
+      const notamId = url.searchParams.get('id');
+      const cache = (caches as unknown as { default: Cache }).default;
+      const cacheKey = new Request(url.toString(), { method: 'GET' });
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        return request.method === 'HEAD'
+          ? new Response(null, { status: cached.status, headers: cached.headers })
+          : cached;
+      }
+      try {
+        const response = await handleTfrDetail(notamId);
+        if (response.ok) {
+          ctx.waitUntil(cache.put(cacheKey, response.clone()));
+        }
         return request.method === 'HEAD'
           ? new Response(null, { status: response.status, headers: response.headers })
           : response;

@@ -1837,3 +1837,180 @@ body.radarfull #radarbox {
     margin-left: 0;
   }
 }
+
+/* TFR status badges, tooltip hint, and detail modal */
+.tfr-status-active {
+  background: #ff6b2b;
+  color: #101622;
+}
+
+.tfr-status-scheduled {
+  background: #f5b942;
+  color: #101622;
+}
+
+.tfr-status-expired {
+  background: #5b697d;
+  color: #eaf2ff;
+}
+
+.tfr-click-hint {
+  margin-top: .25em;
+  color: #ffb37a;
+}
+
+.tfr-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(3, 8, 18, 0.78);
+  backdrop-filter: blur(4px);
+}
+
+.tfr-modal {
+  width: min(760px, 100%);
+  max-height: min(84vh, 760px);
+  display: flex;
+  flex-direction: column;
+  background: #0f1b33;
+  border: 1px solid rgba(255, 138, 61, 0.55);
+  border-radius: 12px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65);
+  color: #eaf2ff;
+  overflow: hidden;
+}
+
+.tfr-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid rgba(122, 162, 232, 0.22);
+}
+
+.tfr-modal-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tfr-modal-title-row h3 {
+  margin: 0;
+  font-size: 1.2rem;
+  letter-spacing: 0.02em;
+}
+
+.tfr-modal-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(122, 162, 232, 0.28);
+  border-radius: 50%;
+  background: rgba(18, 32, 58, 0.72);
+  color: #b7c9e6;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.tfr-modal-close svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.tfr-modal-close:hover {
+  background: rgba(255, 138, 61, 0.2);
+  border-color: rgba(255, 138, 61, 0.65);
+  color: #ffffff;
+}
+
+.tfr-modal-close:active {
+  transform: scale(0.94);
+}
+
+.tfr-modal-close:focus-visible {
+  outline: 2px solid #ff8a3d;
+  outline-offset: 2px;
+  color: #ffffff;
+}
+
+.tfr-modal-meta {
+  padding: 12px 18px;
+  background: rgba(7, 15, 31, 0.6);
+  border-bottom: 1px solid rgba(122, 162, 232, 0.16);
+}
+
+.tfr-modal-subtitle {
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: #f4f8ff;
+}
+
+.tfr-modal-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 0.9rem;
+  color: #a9bedd;
+}
+
+.tfr-modal-body {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 16px 18px;
+  background: #081226;
+}
+
+.tfr-modal-notam {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #e4eeff;
+}
+
+.tfr-modal-state {
+  padding: 20px 0;
+  color: #a9bedd;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tfr-modal-state.error {
+  color: #ff9f87;
+}
+
+.tfr-modal-state a,
+.tfr-modal-foot a {
+  color: #79b8ff;
+  text-decoration: none;
+}
+
+.tfr-modal-state a:hover,
+.tfr-modal-foot a:hover {
+  text-decoration: underline;
+}
+
+.tfr-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 18px;
+  border-top: 1px solid rgba(122, 162, 232, 0.22);
+  font-size: 0.82rem;
+  color: #8fa6c8;
+}
