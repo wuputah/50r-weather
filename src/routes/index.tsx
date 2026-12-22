@@ -14,7 +14,7 @@ import { useClientWeather } from '~/hooks/useClientWeather';
 import { selectPrimaryMetar } from '~/lib/aviation';
 import { getMockWeather } from '~/lib/mock';
 import { getWeatherSnapshot } from '~/server/weather.functions';
-import type { WeatherCache } from '~/types/weather';
+import type { CacheEntry, WeatherCache } from '~/types/weather';
 
 const RADAR_EXPAND_TIMEOUT_MS = 5 * 60 * 1000;
 const WEATHER_POLL_INTERVAL_MS = 30 * 1000;
@@ -22,9 +22,34 @@ const WORKER_WEATHER_TTL_MS = 5 * 60 * 1000;
 const WORKER_WEATHER_JITTER_MIN_MS = 1_000;
 const WORKER_WEATHER_JITTER_RANGE_MS = 20_000;
 const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
+const WEATHER_URL = (import.meta.env.VITE_WEATHER_URL || '').trim();
+const WEATHER_FETCH_URL = WEATHER_URL || (API_BASE ? `${API_BASE}/api/weather` : '');
+
+function mergeCacheEntry<T>(
+  prev: CacheEntry<T> | undefined,
+  incoming: CacheEntry<T> | undefined
+): CacheEntry<T> | undefined {
+  if (!incoming) return prev;
+  if (incoming.data !== undefined) return incoming;
+  if (prev && prev.data !== undefined) {
+    return { ...prev, error: incoming.error };
+  }
+  return incoming;
+}
+
+export function mergeServerWeatherCache(prev: WeatherCache, incoming: WeatherCache): WeatherCache {
+  return {
+    ...prev,
+    metar: mergeCacheEntry(prev.metar, incoming.metar),
+    taf: mergeCacheEntry(prev.taf, incoming.taf),
+    sigmet: mergeCacheEntry(prev.sigmet, incoming.sigmet),
+    airmet: mergeCacheEntry(prev.airmet, incoming.airmet),
+    tfr: mergeCacheEntry(prev.tfr, incoming.tfr),
+  };
+}
 
 function getNextWeatherDelayMs(cache?: WeatherCache): number {
-  if (!API_BASE) return WEATHER_POLL_INTERVAL_MS;
+  if (!WEATHER_FETCH_URL) return WEATHER_POLL_INTERVAL_MS;
 
   const entries = [cache?.metar, cache?.taf, cache?.sigmet, cache?.airmet, cache?.tfr];
   let latestFetchedSec = 0;
@@ -49,7 +74,7 @@ export const Route = createFileRoute('/')({
     mock: typeof search.mock === 'string' ? search.mock : undefined,
   }),
   loader: () =>
-    API_BASE
+    WEATHER_FETCH_URL
       ? { cache: {} as WeatherCache, nowMs: Date.now() }
       : getWeatherSnapshot(),
   component: DashboardPage,
@@ -85,7 +110,7 @@ function DashboardPage() {
     return () => clearInterval(id);
   }, []);
 
-  // Poll server AviationWeather.gov cache (aligned to Worker 5m TTL + jitter in API_BASE mode, 30s locally)
+  // Poll weather snapshot (R2 custom domain in prod, /api/weather in dev:worker, Nitro locally)
   useEffect(() => {
     if (burnIn.sleepActive) return;
 
@@ -120,8 +145,8 @@ function DashboardPage() {
 
       let nextDelayMs = getNextWeatherDelayMs();
       try {
-        if (API_BASE) {
-          const res = await fetch(`${API_BASE}/api/weather`, {
+        if (WEATHER_FETCH_URL) {
+          const res = await fetch(WEATHER_FETCH_URL, {
             headers: { Accept: 'application/json' },
             signal: ac.signal,
           });
@@ -129,13 +154,13 @@ function DashboardPage() {
           const cache = (await res.json()) as WeatherCache;
           if (active) {
             nextDelayMs = getNextWeatherDelayMs(cache);
-            setServerCache(cache);
+            setServerCache((prev) => mergeServerWeatherCache(prev, cache));
             setNowMs(Date.now());
           }
         } else {
           const snap = await fetchSnapshot();
           if (active) {
-            setServerCache(snap.cache);
+            setServerCache((prev) => mergeServerWeatherCache(prev, snap.cache));
             setNowMs(snap.nowMs);
           }
         }

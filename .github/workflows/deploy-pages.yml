@@ -34,6 +34,7 @@ jobs:
       - name: Build static SPA
         env:
           VITE_API_BASE: https://lfc-tv-proxy.lockhartflyingclub.workers.dev
+          VITE_WEATHER_URL: https://data.weather.lockhartflyingclub.org/weather.json
         run: pnpm build:static
 
       - name: Deploy to Cloudflare Pages

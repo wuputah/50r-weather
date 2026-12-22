@@ -22,8 +22,10 @@ Append `?mock=lifr`, `?mock=ifr`, `?mock=mvfr`, `?mock=vfr`, `?mock=calm`, `?moc
 LFC TV can also be hosted as a static SPA on **Cloudflare Pages** backed by an edge-cached **Cloudflare Worker** (`worker/`):
 
 - **Site**: `https://weather.lockhartflyingclub.org` (`50r-weather.pages.dev`)
+- **Weather Snapshot (R2 + CDN)**: `https://data.weather.lockhartflyingclub.org/weather.json`
+  - Refreshed every 5 minutes (`*/5 * * * *`) by the Worker's Cron Trigger from AWC's `metars.cache.csv` plus TAF, SIGMET, AIRMET, and TFR feeds, with per-feed fallback to the previous R2 snapshot on transient failures.
 - **API Proxy Worker**: `https://lfc-tv-proxy.lockhartflyingclub.workers.dev`
-  - `/api/weather`: caches AWC `metar`, `taf`, `airsigmet`, and `gairmet` at the edge for 5 minutes (`max-age=300`)
+  - `/api/weather`: serves the latest `weather.json` snapshot directly from R2 (compatibility endpoint & local dev)
   - `/api/traffic`: caches ADS-B traffic (via FlyItalyADSB in [worker/wrangler.toml](worker/wrangler.toml)) at the edge for 10 seconds (`max-age=10`)
 
 ### Local Worker Development
@@ -38,6 +40,10 @@ LFC TV can also be hosted as a static SPA on **Cloudflare Pages** backed by an e
 3. Run both the Worker and frontend from the base folder:
    ```bash
    pnpm dev:worker
+   ```
+   To manually trigger the Worker's Cron refresh locally, run:
+   ```bash
+   curl "http://127.0.0.1:8787/cdn-cgi/local/scheduled"
    ```
 
 ### Auto-Deploy on `git push`
