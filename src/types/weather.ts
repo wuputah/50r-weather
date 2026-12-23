@@ -12,6 +12,7 @@ export interface MetarObservation {
   lat?: number | null;
   lon?: number | null;
   name?: string | null;
+  priority?: number | null;
   temp?: number | null;
   dewp?: number | null;
   altim?: number | null;
@@ -121,6 +122,7 @@ export interface CacheEntry<T> {
 
 export interface WeatherCache {
   metar?: CacheEntry<MetarObservation[]>;
+  metarConus?: CacheEntry<MetarObservation[]>;
   taf?: CacheEntry<string>;
   grid?: CacheEntry<NwsGridData>;
   radar?: CacheEntry<RadarMetaData>;

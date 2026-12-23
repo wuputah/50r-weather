@@ -39,11 +39,21 @@ const METAR_STATION_INFO_BBOX = [
 
 export const AWC_METAR_CSV_URL = 'https://aviationweather.gov/data/cache/metars.cache.csv';
 export const AWC_STATION_INFO_URL = 'https://aviationweather.gov/data/cache/stations.cache.json';
+export const CONUS_MIN_LAT = 24;
+export const CONUS_MAX_LAT = 50;
+export const CONUS_MIN_LON = -125;
+export const CONUS_MAX_LON = -66;
 export const MIN_METAR_STATIONS = 40;
+export const MIN_CONUS_METAR_STATIONS = 1000;
 export const MIN_METAR_RATIO_OF_PREV = 0.6;
 const ALTIM_INHG_TO_HPA = 33.86389;
 const STATION_NAMES_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const VRB_WIND_RE = /\bVRB\d{2,3}(?:G\d{2,3})?(?:KT|MPS)\b/;
+
+interface StationMeta {
+  name?: string;
+  priority?: number;
+}
 
 const PRIMARY_METAR_SET = new Set<string>(PRIMARY_METAR_PRIORITY);
 
@@ -80,10 +90,11 @@ const USER_AGENT = 'LFC-TV clubhouse display';
 
 interface WeatherRuntime {
   cache: Pick<WeatherCache, ServerFeedKey>;
+  metarConus?: { data: MetarObservation[]; fetched: number };
   started: boolean;
   timers: Map<ServerFeedKey, ReturnType<typeof setTimeout>>;
   abortController: AbortController;
-  stationNames: Record<string, string>;
+  stationMeta: Record<string, StationMeta>;
   stationNamesUpdatedAtMs: number;
 }
 
@@ -98,7 +109,7 @@ function getRuntime(): WeatherRuntime {
       started: false,
       timers: new Map(),
       abortController: new AbortController(),
-      stationNames: {},
+      stationMeta: {},
       stationNamesUpdatedAtMs: 0,
     };
   }
@@ -223,10 +234,10 @@ function extractLeadingQuotedField(line: string): { value: string; restStart: nu
   return { value, restStart: line.length };
 }
 
-export function parseMetarCsv(
+export function parseMetarCsvAll(
   csvText: string,
-  stationNames?: Readonly<Record<string, string>>
-): MetarObservation[] {
+  stationMeta?: Readonly<Record<string, StationMeta>>
+): { local: MetarObservation[]; conus: MetarObservation[] } {
   const firstNl = csvText.indexOf('\n');
   if (firstNl === -1) {
     throw new Error('Invalid METAR CSV: missing header');
@@ -269,7 +280,8 @@ export function parseMetarCsv(
   const tLat = idxLat - 1;
   const tLon = idxLon - 1;
 
-  const latestByIcao = new Map<string, MetarObservation>();
+  const localByIcao = new Map<string, MetarObservation>();
+  const conusByIcao = new Map<string, MetarObservation>();
   let pos = firstNl + 1;
   const len = csvText.length;
 
@@ -298,15 +310,22 @@ export function parseMetarCsv(
           const lat = parseOptionalNumber(line.slice(c2 + 1, c3));
           const lon = parseOptionalNumber(line.slice(c3 + 1, c4));
 
-          const inFastBbox =
+          const inConus =
             lat !== null &&
             lon !== null &&
+            lat >= CONUS_MIN_LAT &&
+            lat <= CONUS_MAX_LAT &&
+            lon >= CONUS_MIN_LON &&
+            lon <= CONUS_MAX_LON;
+
+          const inLocalBbox =
+            inConus &&
             lat >= METAR_MIN_LAT &&
             lat <= METAR_MAX_LAT &&
             lon >= METAR_MIN_LON &&
             lon <= METAR_MAX_LON;
 
-          if (isPrimary || inFastBbox) {
+          if (isPrimary || inConus) {
             const tail = line.slice(restStart).split(',');
             const icaoId = (tail[tStation] || '').trim().toUpperCase();
             const obsTimeMs = Date.parse(tail[tObsTime] || '');
@@ -314,30 +333,57 @@ export function parseMetarCsv(
             const obsLon = parseOptionalNumber(tail[tLon]);
 
             if (icaoId && Number.isFinite(obsTimeMs)) {
-              const withinRadius =
+              const obsTime = Math.floor(obsTimeMs / 1000);
+              const meta = stationMeta?.[icaoId];
+              const name = meta?.name ?? null;
+              const priority =
+                typeof meta?.priority === 'number' && Number.isFinite(meta.priority)
+                  ? meta.priority
+                  : null;
+
+              const wantConus = isPrimary || inConus;
+              const prevConus = wantConus ? conusByIcao.get(icaoId) : undefined;
+              const needConus = wantConus && (!prevConus || obsTime > prevConus.obsTime);
+
+              const wantLocal =
                 isPrimary ||
-                (obsLat !== null &&
+                (inLocalBbox &&
+                  obsLat !== null &&
                   obsLon !== null &&
                   distanceNm(FIELD_LAT, FIELD_LON, obsLat, obsLon) <= RADAR_METAR_RADIUS_NM);
+              const prevLocal = wantLocal ? localByIcao.get(icaoId) : undefined;
+              const needLocal = wantLocal && (!prevLocal || obsTime > prevLocal.obsTime);
 
-              if (withinRadius) {
-                const obsTime = Math.floor(obsTimeMs / 1000);
-                const prev = latestByIcao.get(icaoId);
-                if (!prev || obsTime > prev.obsTime) {
-                  const wspd = idxWspd > 0 ? parseOptionalNumber(tail[idxWspd - 1]) : null;
-                  const rawWdir = idxWdir > 0 ? parseOptionalNumber(tail[idxWdir - 1]) : null;
-                  const wdir: number | 'VRB' | null =
-                    rawWdir === 0 && (wspd ?? 0) > 0 && VRB_WIND_RE.test(rawOb)
-                      ? 'VRB'
-                      : rawWdir;
+              if (needConus || needLocal) {
+                const wspd = idxWspd > 0 ? parseOptionalNumber(tail[idxWspd - 1]) : null;
+                const rawWdir = idxWdir > 0 ? parseOptionalNumber(tail[idxWdir - 1]) : null;
+                const wdir: number | 'VRB' | null =
+                  rawWdir === 0 && (wspd ?? 0) > 0 && VRB_WIND_RE.test(rawOb) ? 'VRB' : rawWdir;
+                const wgst = idxWgst > 0 ? parseOptionalNumber(tail[idxWgst - 1]) : null;
+                const fltRaw = idxFltCat > 0 ? (tail[idxFltCat - 1] || '').trim() : '';
+                const fltCat = fltRaw && fltRaw.toLowerCase() !== 'null' ? fltRaw : null;
 
+                if (needConus) {
+                  conusByIcao.set(icaoId, {
+                    icaoId,
+                    obsTime,
+                    lat: obsLat,
+                    lon: obsLon,
+                    ...(name ? { name } : {}),
+                    ...(priority !== null ? { priority } : {}),
+                    wdir,
+                    wspd,
+                    wgst,
+                    fltCat,
+                    rawOb: rawOb || null,
+                  });
+                }
+
+                if (needLocal) {
                   const altimInHg = idxAltim > 0 ? parseOptionalNumber(tail[idxAltim - 1]) : null;
                   const altim =
                     altimInHg !== null ? Math.round(altimInHg * ALTIM_INHG_TO_HPA * 10) / 10 : null;
-
                   const wxRaw = idxWx > 0 ? (tail[idxWx - 1] || '').trim() : '';
-                  const fltRaw = idxFltCat > 0 ? (tail[idxFltCat - 1] || '').trim() : '';
-                  const fltCat = fltRaw && fltRaw.toLowerCase() !== 'null' ? fltRaw : null;
                   const vertVisHundreds =
                     idxVertVis > 0 ? parseOptionalNumber(tail[idxVertVis - 1]) : null;
 
@@ -352,20 +398,19 @@ export function parseMetarCsv(
                     clouds.push({ cover, base });
                   }
 
-                  const name = stationNames?.[icaoId] ?? null;
-
-                  latestByIcao.set(icaoId, {
+                  localByIcao.set(icaoId, {
                     icaoId,
                     obsTime,
                     lat: obsLat,
                     lon: obsLon,
                     ...(name ? { name } : {}),
+                    ...(priority !== null ? { priority } : {}),
                     temp: idxTemp > 0 ? parseOptionalNumber(tail[idxTemp - 1]) : null,
                     dewp: idxDewp > 0 ? parseOptionalNumber(tail[idxDewp - 1]) : null,
                     altim,
                     wdir,
                     wspd,
-                    wgst: idxWgst > 0 ? parseOptionalNumber(tail[idxWgst - 1]) : null,
+                    wgst,
                     visib: idxVis > 0 ? parseVisibility(tail[idxVis - 1]) : null,
                     wxString: wxRaw || null,
                     clouds,
@@ -384,7 +429,23 @@ export function parseMetarCsv(
     pos = nl + 1;
   }
 
-  return Array.from(latestByIcao.values());
+  return {
+    local: Array.from(localByIcao.values()),
+    conus: Array.from(conusByIcao.values()),
+  };
+}
+
+export function parseMetarCsv(
+  csvText: string,
+  stationNames?: Readonly<Record<string, string>>
+): MetarObservation[] {
+  const meta: Record<string, StationMeta> = {};
+  if (stationNames) {
+    for (const [icao, name] of Object.entries(stationNames)) {
+      meta[icao] = { name };
+    }
+  }
+  return parseMetarCsvAll(csvText, meta).local;
 }
 
 export function validateMetarObservations(
@@ -420,14 +481,14 @@ export function validateMetarObservations(
   }
 }
 
-async function ensureStationNames(signal: AbortSignal): Promise<Record<string, string>> {
+async function ensureStationMeta(signal: AbortSignal): Promise<Record<string, StationMeta>> {
   const rt = getRuntime();
   const nowMs = Date.now();
   if (
-    Object.keys(rt.stationNames).length > 0 &&
+    Object.keys(rt.stationMeta).length > 0 &&
     nowMs - rt.stationNamesUpdatedAtMs < STATION_NAMES_TTL_MS
   ) {
-    return rt.stationNames;
+    return rt.stationMeta;
   }
 
   try {
@@ -435,13 +496,13 @@ async function ensureStationNames(signal: AbortSignal): Promise<Record<string, s
     if (res.status !== 204) {
       const parsed = (await res.json()) as unknown;
       if (Array.isArray(parsed) && parsed.length > 0) {
-        const names: Record<string, string> = {};
+        const meta: Record<string, StationMeta> = {};
         for (const item of parsed) {
           if (!item || typeof item !== 'object') continue;
           const rec = item as Record<string, unknown>;
           const icao = typeof rec.icaoId === 'string' ? rec.icaoId.trim().toUpperCase() : '';
           const site = typeof rec.site === 'string' ? rec.site.trim() : '';
-          if (!icao || !site) continue;
+          if (!icao) continue;
           const isPrimary = PRIMARY_METAR_SET.has(icao);
           const lat = typeof rec.lat === 'number' && Number.isFinite(rec.lat) ? rec.lat : null;
           const lon = typeof rec.lon === 'number' && Number.isFinite(rec.lon) ? rec.lon : null;
@@ -449,19 +510,28 @@ async function ensureStationNames(signal: AbortSignal): Promise<Record<string, s
             !isPrimary &&
             (lat === null ||
               lon === null ||
-              lat < METAR_MIN_LAT ||
-              lat > METAR_MAX_LAT ||
-              lon < METAR_MIN_LON ||
-              lon > METAR_MAX_LON)
+              lat < CONUS_MIN_LAT ||
+              lat > CONUS_MAX_LAT ||
+              lon < CONUS_MIN_LON ||
+              lon > CONUS_MAX_LON)
           ) {
             continue;
           }
           const state = typeof rec.state === 'string' ? rec.state.trim() : '';
           const country = typeof rec.country === 'string' ? rec.country.trim() : '';
-          names[icao] = [site, state, country].filter(Boolean).join(', ');
+          const name = site ? [site, state, country].filter(Boolean).join(', ') : undefined;
+          const priority =
+            typeof rec.priority === 'number' && Number.isFinite(rec.priority)
+              ? rec.priority
+              : undefined;
+          if (!name && priority === undefined) continue;
+          meta[icao] = {
+            ...(name ? { name } : {}),
+            ...(priority !== undefined ? { priority } : {}),
+          };
         }
-        if (Object.keys(names).length > 0) {
-          rt.stationNames = names;
+        if (Object.keys(meta).length > 0) {
+          rt.stationMeta = meta;
           rt.stationNamesUpdatedAtMs = nowMs;
         }
       }
@@ -472,13 +542,14 @@ async function ensureStationNames(signal: AbortSignal): Promise<Record<string, s
     }
   }
 
-  return rt.stationNames;
+  return rt.stationMeta;
 }
 
 export interface FetchServerFeedOptions {
   prevMetarCount?: number;
   prevTfr?: AdvisoryFeatureCollection | null;
   stationNames?: Readonly<Record<string, string>>;
+  onConusMetars?: (obs: MetarObservation[]) => void;
 }
 
 export async function fetchServerFeed(
@@ -489,9 +560,18 @@ export async function fetchServerFeed(
 ): Promise<unknown> {
   if (key === 'metar') {
     const prevCount = options?.prevMetarCount ?? 0;
-    const stationNames = options?.stationNames ?? (await ensureStationNames(signal));
+    let stationMeta: Readonly<Record<string, StationMeta>>;
+    if (options?.stationNames) {
+      const m: Record<string, StationMeta> = {};
+      for (const [icao, name] of Object.entries(options.stationNames)) {
+        m[icao] = { name };
+      }
+      stationMeta = m;
+    } else {
+      stationMeta = await ensureStationMeta(signal);
+    }
 
-    const attempt = async (): Promise<MetarObservation[]> => {
+    const attempt = async (): Promise<{ local: MetarObservation[]; conus: MetarObservation[] }> => {
       const res = await fetchWithTimeout(
         spec.url,
         'text/csv, text/plain;q=0.9, */*;q=0.8',
@@ -502,17 +582,22 @@ export async function fetchServerFeed(
         throw new Error('Empty METAR CSV response (HTTP 204)');
       }
       const csvText = await res.text();
-      const obs = parseMetarCsv(csvText, stationNames);
-      validateMetarObservations(obs, prevCount);
-      return obs;
+      const parsed = parseMetarCsvAll(csvText, stationMeta);
+      validateMetarObservations(parsed.local, prevCount);
+      return parsed;
     };
 
+    let result: { local: MetarObservation[]; conus: MetarObservation[] };
     try {
-      return await attempt();
+      result = await attempt();
     } catch (err) {
       if (signal.aborted) throw err;
-      return await attempt();
+      result = await attempt();
     }
+    if (options?.onConusMetars && result.conus.length >= MIN_CONUS_METAR_STATIONS) {
+      options.onConusMetars(result.conus);
+    }
+    return result.local;
   }
 
   const res = await fetchWithTimeout(
@@ -580,12 +665,24 @@ async function pollOne(key: ServerFeedKey, spec: FeedSpec): Promise<void> {
   try {
     const prevMetar = rt.cache.metar?.data;
     const prevTfr = rt.cache.tfr?.data;
+    const fetchedSec = Date.now() / 1000;
     const data = await fetchServerFeed(
       key,
       spec,
       rt.abortController.signal,
-      key === 'metar' && Array.isArray(prevMetar)
-        ? { prevMetarCount: prevMetar.length }
+      key === 'metar'
+        ? {
+            prevMetarCount: Array.isArray(prevMetar) ? prevMetar.length : 0,
+            onConusMetars: (conus) => {
+              const prevConus = rt.metarConus?.data.length ?? 0;
+              if (
+                prevConus < MIN_CONUS_METAR_STATIONS ||
+                conus.length >= Math.floor(prevConus * MIN_METAR_RATIO_OF_PREV)
+              ) {
+                rt.metarConus = { data: conus, fetched: fetchedSec };
+              }
+            },
+          }
         : key === 'tfr' && prevTfr
           ? { prevTfr }
           : undefined
@@ -643,6 +740,11 @@ export function stopWeatherPoller(): void {
 export function getWeatherCacheSnapshot(): Pick<WeatherCache, ServerFeedKey> {
   ensureWeatherPollerStarted();
   return { ...getRuntime().cache };
+}
+
+export function getConusMetarSnapshot(): { data: MetarObservation[]; fetched: number } {
+  ensureWeatherPollerStarted();
+  return getRuntime().metarConus ?? { data: [], fetched: 0 };
 }
 
 export { LOCAL_TIMEZONE };

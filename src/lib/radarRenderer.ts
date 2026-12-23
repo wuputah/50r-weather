@@ -1,11 +1,15 @@
+import usStateBorders from '~/assets/us-state-borders.json';
 import { NO_METAR_AIRPORT_NAMES, RADAR_AIRPORTS } from '~/config/station';
 import {
   chooseTileZoom,
   computeRadarVectorScale,
+  declutterStations,
   drawWindBarb,
   getVisibleTileRange,
+  latToWorldY,
   layoutStationLabels,
   layoutTrafficLabels,
+  lonToWorldX,
   MAX_TILE_ZOOM,
   MIN_TILE_ZOOM,
   projectAircraft,
@@ -217,6 +221,66 @@ function drawPolygonLayer(
   ctx.restore();
 }
 
+interface StateBorderRing {
+  points: ReadonlyArray<ReadonlyArray<number>>;
+  minLon: number;
+  maxLon: number;
+  minLat: number;
+  maxLat: number;
+}
+
+const STATE_BORDER_RINGS: StateBorderRing[] = usStateBorders.map((points) => {
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  for (const [lon, lat] of points) {
+    if (lon < minLon) minLon = lon;
+    if (lon > maxLon) maxLon = lon;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  }
+  return { points, minLon, maxLon, minLat, maxLat };
+});
+
+function drawStateBorders(
+  ctx: CanvasRenderingContext2D,
+  world: number,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  vectorScale: number
+): void {
+  if (width <= 0 || height <= 0) return;
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(200, 218, 240, 0.58)';
+  ctx.lineWidth = Math.max(1.1, Math.min(2.0, vectorScale * 1.15));
+  ctx.beginPath();
+
+  for (const ring of STATE_BORDER_RINGS) {
+    const x1 = lonToWorldX(ring.minLon, world) - left;
+    const x2 = lonToWorldX(ring.maxLon, world) - left;
+    const y1 = latToWorldY(ring.maxLat, world) - top;
+    const y2 = latToWorldY(ring.minLat, world) - top;
+    if (x2 < 0 || x1 > width || y2 < 0 || y1 > height) continue;
+
+    const pts = ring.points;
+    if (pts.length < 2) continue;
+    ctx.moveTo(lonToWorldX(pts[0][0], world) - left, latToWorldY(pts[0][1], world) - top);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(lonToWorldX(pts[i][0], world) - left, latToWorldY(pts[i][1], world) - top);
+    }
+    ctx.closePath();
+  }
+
+  ctx.stroke();
+  ctx.restore();
+}
+
 export interface DrawRadarSceneParams {
   ctx: CanvasRenderingContext2D;
   cache: RadarTileCache;
@@ -264,11 +328,23 @@ export function drawRadarScene({
     drawTileLayer(ctx, cache, activeRadarLayer, range, RADAR_OPACITY);
   }
 
-  const { world, stations } = projectViewport(zoom, lat, lon, width, height, data, nowMs);
+  const { world, left, top, stations: rawStations } = projectViewport(
+    zoom,
+    lat,
+    lon,
+    width,
+    height,
+    data,
+    nowMs
+  );
   const vectorScale = computeRadarVectorScale(width, height);
   const stationScale = vectorScale * STATION_VECTOR_SCALE;
+  const stations = declutterStations(rawStations, width, height, zoom, vectorScale);
 
-  // 0. Active SIGMET and TFR polygons (below range rings, traffic, and station markers)
+  // 0a. Crisp US state borders (above basemap & radar, below advisories/rings/stations)
+  drawStateBorders(ctx, world, left, top, width, height, vectorScale);
+
+  // 0b. Active SIGMET and TFR polygons (below range rings, traffic, and station markers)
   drawPolygonLayer(
     ctx,
     projectSigmets(zoom, lat, lon, width, height, data, nowMs),

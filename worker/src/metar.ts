@@ -16,6 +16,11 @@ export const METAR_MAX_LAT = FIELD_LAT + METAR_LAT_PAD;
 export const METAR_MIN_LON = FIELD_LON - METAR_LON_PAD;
 export const METAR_MAX_LON = FIELD_LON + METAR_LON_PAD;
 
+export const CONUS_MIN_LAT = 24;
+export const CONUS_MAX_LAT = 50;
+export const CONUS_MIN_LON = -125;
+export const CONUS_MAX_LON = -66;
+
 export const METAR_STATION_INFO_BBOX = [
   METAR_MIN_LAT.toFixed(4),
   METAR_MIN_LON.toFixed(4),
@@ -27,6 +32,7 @@ export const AWC_METAR_CSV_URL = 'https://aviationweather.gov/data/cache/metars.
 export const AWC_STATION_INFO_URL = 'https://aviationweather.gov/data/cache/stations.cache.json';
 
 export const MIN_METAR_STATIONS = 40;
+export const MIN_CONUS_METAR_STATIONS = 1000;
 export const MIN_METAR_RATIO_OF_PREV = 0.6;
 const ALTIM_INHG_TO_HPA = 33.86389;
 const VRB_WIND_RE = /\bVRB\d{2,3}(?:G\d{2,3})?(?:KT|MPS)\b/;
@@ -45,12 +51,18 @@ export interface MetarCloudLayer {
   base: number | null;
 }
 
+export interface StationMeta {
+  name?: string;
+  priority?: number;
+}
+
 export interface MetarObs {
   icaoId: string;
   obsTime: number;
   lat: number | null;
   lon: number | null;
   name?: string | null;
+  priority?: number | null;
   temp?: number | null;
   dewp?: number | null;
   altim?: number | null;
@@ -62,6 +74,11 @@ export interface MetarObs {
   clouds?: MetarCloudLayer[];
   fltCat?: string | null;
   rawOb?: string | null;
+}
+
+export interface ParsedMetarCsv {
+  local: MetarObs[];
+  conus: MetarObs[];
 }
 
 export interface CacheEntry<T = unknown> {
@@ -143,13 +160,15 @@ function getColumnIndex(header: readonly string[], name: string): number {
 }
 
 /**
- * Fast-scans AWC's global `metars.cache.csv` (~5k rows, ~1.1 MB) keeping only the
- * latest observation per station within `RADAR_METAR_RADIUS_NM` (plus pinned primaries).
+ * Fast-scans AWC's global `metars.cache.csv` (~5k rows, ~1.1 MB) in a single pass,
+ * returning both:
+ *  - `local`: full observations within `RADAR_METAR_RADIUS_NM` (+ pinned primaries)
+ *  - `conus`: compact observations across CONUS for viewport-based radar display
  */
-export function parseMetarCsv(
+export function parseMetarCsvAll(
   csvText: string,
-  stationNames?: Readonly<Record<string, string>>
-): MetarObs[] {
+  stationMeta?: Readonly<Record<string, StationMeta>>
+): ParsedMetarCsv {
   const firstNl = csvText.indexOf('\n');
   if (firstNl === -1) {
     throw new Error('Invalid METAR CSV: missing header');
@@ -187,13 +206,13 @@ export function parseMetarCsv(
     }
   }
 
-  // Offset within tail string (fields after index 0 `raw_text`)
   const tStation = idxStation - 1;
   const tObsTime = idxObsTime - 1;
   const tLat = idxLat - 1;
   const tLon = idxLon - 1;
 
-  const latestByIcao = new Map<string, MetarObs>();
+  const localByIcao = new Map<string, MetarObs>();
+  const conusByIcao = new Map<string, MetarObs>();
   let pos = firstNl + 1;
   const len = csvText.length;
 
@@ -209,7 +228,6 @@ export function parseMetarCsv(
       const line = csvText.slice(pos, lineEnd);
       const { value: rawOb, restStart } = extractLeadingQuotedField(line);
 
-      // Cheap pre-filter on station_id, lat, lon before splitting the entire row
       const c1 = line.indexOf(',', restStart);
       if (c1 !== -1) {
         const stationRaw = line.slice(restStart, c1).trim().toUpperCase();
@@ -223,15 +241,22 @@ export function parseMetarCsv(
           const lat = parseOptionalNumber(line.slice(c2 + 1, c3));
           const lon = parseOptionalNumber(line.slice(c3 + 1, c4));
 
-          const inFastBbox =
+          const inConus =
             lat !== null &&
             lon !== null &&
+            lat >= CONUS_MIN_LAT &&
+            lat <= CONUS_MAX_LAT &&
+            lon >= CONUS_MIN_LON &&
+            lon <= CONUS_MAX_LON;
+
+          const inLocalBbox =
+            inConus &&
             lat >= METAR_MIN_LAT &&
             lat <= METAR_MAX_LAT &&
             lon >= METAR_MIN_LON &&
             lon <= METAR_MAX_LON;
 
-          if (isPrimary || inFastBbox) {
+          if (isPrimary || inConus) {
             const tail = line.slice(restStart).split(',');
             const icaoId = (tail[tStation] || '').trim().toUpperCase();
             const obsTimeMs = Date.parse(tail[tObsTime] || '');
@@ -239,30 +264,54 @@ export function parseMetarCsv(
             const obsLon = parseOptionalNumber(tail[tLon]);
 
             if (icaoId && Number.isFinite(obsTimeMs)) {
-              const withinRadius =
+              const obsTime = Math.floor(obsTimeMs / 1000);
+              const meta = stationMeta?.[icaoId];
+              const name = meta?.name ?? null;
+              const priority = isNum(meta?.priority) ? meta.priority : null;
+
+              const wantConus = isPrimary || inConus;
+              const prevConus = wantConus ? conusByIcao.get(icaoId) : undefined;
+              const needConusUpdate = wantConus && (!prevConus || obsTime > prevConus.obsTime);
+
+              const wantLocal =
                 isPrimary ||
-                (obsLat !== null &&
+                (inLocalBbox &&
+                  obsLat !== null &&
                   obsLon !== null &&
                   distanceNm(FIELD_LAT, FIELD_LON, obsLat, obsLon) <= RADAR_METAR_RADIUS_NM);
+              const prevLocal = wantLocal ? localByIcao.get(icaoId) : undefined;
+              const needLocalUpdate = wantLocal && (!prevLocal || obsTime > prevLocal.obsTime);
 
-              if (withinRadius) {
-                const obsTime = Math.floor(obsTimeMs / 1000);
-                const prev = latestByIcao.get(icaoId);
-                if (!prev || obsTime > prev.obsTime) {
-                  const wspd = idxWspd > 0 ? parseOptionalNumber(tail[idxWspd - 1]) : null;
-                  const rawWdir = idxWdir > 0 ? parseOptionalNumber(tail[idxWdir - 1]) : null;
-                  const wdir: number | 'VRB' | null =
-                    rawWdir === 0 && (wspd ?? 0) > 0 && VRB_WIND_RE.test(rawOb)
-                      ? 'VRB'
-                      : rawWdir;
+              if (needConusUpdate || needLocalUpdate) {
+                const wspd = idxWspd > 0 ? parseOptionalNumber(tail[idxWspd - 1]) : null;
+                const rawWdir = idxWdir > 0 ? parseOptionalNumber(tail[idxWdir - 1]) : null;
+                const wdir: number | 'VRB' | null =
+                  rawWdir === 0 && (wspd ?? 0) > 0 && VRB_WIND_RE.test(rawOb) ? 'VRB' : rawWdir;
+                const wgst = idxWgst > 0 ? parseOptionalNumber(tail[idxWgst - 1]) : null;
+                const fltRaw = idxFltCat > 0 ? (tail[idxFltCat - 1] || '').trim() : '';
+                const fltCat = fltRaw && fltRaw.toLowerCase() !== 'null' ? fltRaw : null;
 
+                if (needConusUpdate) {
+                  conusByIcao.set(icaoId, {
+                    icaoId,
+                    obsTime,
+                    lat: obsLat,
+                    lon: obsLon,
+                    ...(name ? { name } : {}),
+                    ...(priority !== null ? { priority } : {}),
+                    wdir,
+                    wspd,
+                    wgst,
+                    fltCat,
+                    rawOb: rawOb || null,
+                  });
+                }
+
+                if (needLocalUpdate) {
                   const altimInHg = idxAltim > 0 ? parseOptionalNumber(tail[idxAltim - 1]) : null;
                   const altim =
                     altimInHg !== null ? Math.round(altimInHg * ALTIM_INHG_TO_HPA * 10) / 10 : null;
-
                   const wxRaw = idxWx > 0 ? (tail[idxWx - 1] || '').trim() : '';
-                  const fltRaw = idxFltCat > 0 ? (tail[idxFltCat - 1] || '').trim() : '';
-                  const fltCat = fltRaw && fltRaw.toLowerCase() !== 'null' ? fltRaw : null;
                   const vertVisHundreds =
                     idxVertVis > 0 ? parseOptionalNumber(tail[idxVertVis - 1]) : null;
 
@@ -277,20 +326,19 @@ export function parseMetarCsv(
                     clouds.push({ cover, base });
                   }
 
-                  const name = stationNames?.[icaoId] ?? null;
-
-                  latestByIcao.set(icaoId, {
+                  localByIcao.set(icaoId, {
                     icaoId,
                     obsTime,
                     lat: obsLat,
                     lon: obsLon,
                     ...(name ? { name } : {}),
+                    ...(priority !== null ? { priority } : {}),
                     temp: idxTemp > 0 ? parseOptionalNumber(tail[idxTemp - 1]) : null,
                     dewp: idxDewp > 0 ? parseOptionalNumber(tail[idxDewp - 1]) : null,
                     altim,
                     wdir,
                     wspd,
-                    wgst: idxWgst > 0 ? parseOptionalNumber(tail[idxWgst - 1]) : null,
+                    wgst,
                     visib: idxVis > 0 ? parseVisibility(tail[idxVis - 1]) : null,
                     wxString: wxRaw || null,
                     clouds,
@@ -309,7 +357,26 @@ export function parseMetarCsv(
     pos = nl + 1;
   }
 
-  return Array.from(latestByIcao.values());
+  return {
+    local: Array.from(localByIcao.values()),
+    conus: Array.from(conusByIcao.values()),
+  };
+}
+
+/**
+ * Convenience wrapper returning only the 150 NM local observations.
+ */
+export function parseMetarCsv(
+  csvText: string,
+  stationNames?: Readonly<Record<string, string>>
+): MetarObs[] {
+  const meta: Record<string, StationMeta> = {};
+  if (stationNames) {
+    for (const [icao, name] of Object.entries(stationNames)) {
+      meta[icao] = { name };
+    }
+  }
+  return parseMetarCsvAll(csvText, meta).local;
 }
 
 export function validateMetarObservations(
@@ -355,6 +422,25 @@ export function attachStationNames(
   });
 }
 
+export function validateConusMetarObservations(
+  observations: readonly MetarObs[],
+  prevCount = 0
+): void {
+  if (observations.length < MIN_CONUS_METAR_STATIONS) {
+    throw new Error(
+      `CONUS METAR sanity check failed: got ${observations.length} stations (min ${MIN_CONUS_METAR_STATIONS})`
+    );
+  }
+  if (prevCount >= MIN_CONUS_METAR_STATIONS) {
+    const minFromPrev = Math.floor(prevCount * MIN_METAR_RATIO_OF_PREV);
+    if (observations.length < minFromPrev) {
+      throw new Error(
+        `CONUS METAR sanity check failed: station count dropped from ${prevCount} to ${observations.length} (min ${minFromPrev})`
+      );
+    }
+  }
+}
+
 export function extractStationNamesFromSnapshot(
   snapshot: WeatherSnapshotPayload | null
 ): Record<string, string> {
@@ -373,9 +459,105 @@ const STATION_LAT_RE = /"lat":(-?\d+(?:\.\d+)?)/;
 const STATION_LON_RE = /"lon":(-?\d+(?:\.\d+)?)/;
 
 /**
+ * Extracts ICAO station names and AWC `priority` ranks (0 = major hub, 9 = small strip)
+ * for CONUS stations (plus pinned primaries) from AWC's global `stations.cache.json`.
+ */
+export function parseStationMetaJson(jsonText: string): Record<string, StationMeta> {
+  const trimmed = jsonText.trim();
+  if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) {
+    throw new Error('Invalid stations JSON');
+  }
+
+  const meta: Record<string, StationMeta> = {};
+  const addStation = (rec: Record<string, unknown>) => {
+    const icao = typeof rec.icaoId === 'string' ? rec.icaoId.trim().toUpperCase() : '';
+    const site = typeof rec.site === 'string' ? rec.site.trim() : '';
+    if (!icao) return;
+
+    const isPrimary = PRIMARY_METAR_SET.has(icao);
+    const lat = isNum(rec.lat) ? rec.lat : null;
+    const lon = isNum(rec.lon) ? rec.lon : null;
+    if (
+      !isPrimary &&
+      (lat === null ||
+        lon === null ||
+        lat < CONUS_MIN_LAT ||
+        lat > CONUS_MAX_LAT ||
+        lon < CONUS_MIN_LON ||
+        lon > CONUS_MAX_LON)
+    ) {
+      return;
+    }
+
+    const state = typeof rec.state === 'string' ? rec.state.trim() : '';
+    const country = typeof rec.country === 'string' ? rec.country.trim() : '';
+    const name = site ? [site, state, country].filter(Boolean).join(', ') : undefined;
+    const priority = isNum(rec.priority) ? rec.priority : undefined;
+    if (!name && priority === undefined) return;
+
+    meta[icao] = {
+      ...(name ? { name } : {}),
+      ...(priority !== undefined ? { priority } : {}),
+    };
+  };
+
+  let pos = trimmed.indexOf('{');
+  while (pos !== -1) {
+    const next = trimmed.indexOf('},{', pos);
+    const objEnd = next !== -1 ? next + 1 : trimmed.lastIndexOf('}') + 1;
+    if (objEnd <= pos) break;
+
+    const chunk = trimmed.slice(pos, objEnd);
+    let checkParse = false;
+    for (const primary of PRIMARY_METAR_IDS) {
+      if (chunk.includes(`"${primary}"`)) {
+        checkParse = true;
+        break;
+      }
+    }
+    if (!checkParse) {
+      const latMatch = STATION_LAT_RE.exec(chunk);
+      const lonMatch = STATION_LON_RE.exec(chunk);
+      if (latMatch && lonMatch) {
+        const lat = Number(latMatch[1]);
+        const lon = Number(lonMatch[1]);
+        if (
+          lat >= CONUS_MIN_LAT &&
+          lat <= CONUS_MAX_LAT &&
+          lon >= CONUS_MIN_LON &&
+          lon <= CONUS_MAX_LON
+        ) {
+          checkParse = true;
+        }
+      }
+    }
+
+    if (checkParse) {
+      try {
+        const rec = JSON.parse(chunk) as unknown;
+        if (rec && typeof rec === 'object') {
+          addStation(rec as Record<string, unknown>);
+        }
+      } catch {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (!Array.isArray(parsed)) throw new Error('Invalid stations JSON');
+        for (const item of parsed) {
+          if (item && typeof item === 'object') addStation(item as Record<string, unknown>);
+        }
+        return meta;
+      }
+    }
+
+    if (next === -1) break;
+    pos = next + 2;
+  }
+
+  return meta;
+}
+
+/**
  * Extracts ICAO station names within the METAR bbox (plus pinned primaries) from
- * AWC's global `stations.cache.json` (~10k rows, ~1.9 MB). Pre-filters by lat/lon
- * before `JSON.parse` on each matching object to stay well inside Workers CPU limits.
+ * AWC's global `stations.cache.json`.
  */
 export function parseStationNamesJson(jsonText: string): Record<string, string> {
   const trimmed = jsonText.trim();

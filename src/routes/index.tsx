@@ -24,6 +24,9 @@ const WORKER_WEATHER_JITTER_RANGE_MS = 20_000;
 const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
 const WEATHER_URL = (import.meta.env.VITE_WEATHER_URL || '').trim();
 const WEATHER_FETCH_URL = WEATHER_URL || (API_BASE ? `${API_BASE}/api/weather` : '');
+const METAR_CONUS_URL =
+  (import.meta.env.VITE_METAR_CONUS_URL || '').trim() ||
+  (API_BASE ? `${API_BASE}/api/metars-conus` : '/api/metars-conus');
 
 function mergeCacheEntry<T>(
   prev: CacheEntry<T> | undefined,
@@ -92,8 +95,10 @@ function DashboardPage() {
 
   const burnIn = useBurnIn();
   const nextWeatherFetchAtMsRef = useRef(0);
+  const nextConusFetchAtMsRef = useRef(0);
   const mockData = getMockWeather(mock, nowMs);
   const isMock = Boolean(mockData);
+  const hasLocalMetar = Boolean(serverCache.metar?.data);
 
   const handleClientUpdate = useCallback((updatedMs: number) => {
     setNowMs(updatedMs);
@@ -210,6 +215,128 @@ function DashboardPage() {
       }
     };
   }, [burnIn.sleepActive, fetchSnapshot, mock]);
+
+  // Lazily load CONUS METARs in the background after initial local weather renders
+  useEffect(() => {
+    if (burnIn.sleepActive || isMock || !hasLocalMetar) return;
+
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let idleId: number | null = null;
+    let controller: AbortController | null = null;
+
+    const cancelScheduled = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (idleId !== null && typeof cancelIdleCallback === 'function') {
+        cancelIdleCallback(idleId);
+        idleId = null;
+      }
+    };
+
+    const scheduleIdleFetch = () => {
+      if (!active) return;
+      cancelScheduled();
+      if (typeof requestIdleCallback === 'function') {
+        idleId = requestIdleCallback(
+          () => {
+            idleId = null;
+            void refreshConus();
+          },
+          { timeout: 3_000 }
+        );
+      } else {
+        timer = setTimeout(() => {
+          timer = null;
+          void refreshConus();
+        }, 1_500);
+      }
+    };
+
+    const scheduleNext = (delayMs: number) => {
+      if (!active) return;
+      cancelScheduled();
+      timer = setTimeout(() => {
+        timer = null;
+        void refreshConus();
+      }, delayMs);
+    };
+
+    const refreshConus = async () => {
+      if (!active) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+
+      controller?.abort();
+      const ac = new AbortController();
+      controller = ac;
+
+      let nextDelayMs = WORKER_WEATHER_TTL_MS + WORKER_WEATHER_JITTER_MIN_MS + Math.random() * WORKER_WEATHER_JITTER_RANGE_MS;
+      try {
+        const res = await fetch(METAR_CONUS_URL, {
+          headers: { Accept: 'application/json' },
+          signal: ac.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = (await res.json()) as { data?: WeatherCache['metarConus'] extends infer T ? T extends { data?: infer D } ? D : never : never; fetched?: number };
+        if (active && Array.isArray(payload.data) && payload.data.length > 0) {
+          const fetchedSec =
+            typeof payload.fetched === 'number' && payload.fetched > 0
+              ? payload.fetched
+              : Date.now() / 1000;
+          const entry = { data: payload.data, fetched: fetchedSec };
+          nextDelayMs = getNextWeatherDelayMs({ metar: entry });
+          setServerCache((prev) => ({
+            ...prev,
+            metarConus: entry,
+          }));
+          setNowMs(Date.now());
+        } else if (active) {
+          nextDelayMs = WEATHER_POLL_INTERVAL_MS;
+        }
+      } catch {
+        if (!active || ac.signal.aborted) return;
+        nextDelayMs = 60_000;
+      }
+
+      if (active && !ac.signal.aborted) {
+        nextConusFetchAtMsRef.current = Date.now() + nextDelayMs;
+        scheduleNext(nextDelayMs);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && active) {
+        const remaining = nextConusFetchAtMsRef.current - Date.now();
+        if (remaining <= 0) {
+          scheduleIdleFetch();
+        } else {
+          scheduleNext(remaining);
+        }
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+
+    const remaining = nextConusFetchAtMsRef.current - Date.now();
+    if (remaining <= 0) {
+      scheduleIdleFetch();
+    } else {
+      scheduleNext(remaining);
+    }
+
+    return () => {
+      active = false;
+      controller?.abort();
+      cancelScheduled();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+    };
+  }, [burnIn.sleepActive, hasLocalMetar, isMock]);
 
   // Toggle body.radarfull and collapse expanded radar after 5 minutes of inactivity
   useEffect(() => {

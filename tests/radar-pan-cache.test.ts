@@ -3,6 +3,7 @@ import {
   boxesOverlap,
   chooseTileZoom,
   computeDefaultRadarZoom,
+  declutterStations,
   DEFAULT_RING_FILL_RATIO,
   DEFAULT_RING_RADIUS_NM,
   DEFAULT_TRAFFIC_RING_RADIUS_NM,
@@ -222,6 +223,9 @@ describe('radar Mercator pan & zoom math', () => {
         isDashed = pattern.length > 0;
       }),
       beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
       arc: vi.fn((_x: number, _y: number, r: number) => {
         if (isDashed) dashedArcRadii.push(r);
       }),
@@ -334,6 +338,89 @@ describe('radar Mercator pan & zoom math', () => {
     expect(ids).not.toContain('KDFW');
     expect(proj.stations.find((s) => s.id === 'KCLL')?.color).toBe('#00c853');
     expect(proj.stations.find((s) => s.id === 'T82')?.color).toBe('#2979ff');
+  });
+
+  it('uses viewport bounds when metarConus is loaded and declutters overlapping dots by priority', () => {
+    const nowMs = 1_700_000_000_000;
+    const nowSec = nowMs / 1000;
+    const cache: WeatherCache = {
+      metar: {
+        fetched: nowSec,
+        data: [
+          {
+            icaoId: 'KAUS',
+            obsTime: nowSec - 60,
+            lat: 30.1945,
+            lon: -97.6699,
+            fltCat: 'VFR',
+            priority: 3,
+          },
+        ],
+      },
+      metarConus: {
+        fetched: nowSec,
+        data: [
+          // Major hub outside 150 NM, inside zoom-5 viewport
+          {
+            icaoId: 'KDFW',
+            obsTime: nowSec - 60,
+            lat: 32.8998,
+            lon: -97.0403,
+            fltCat: 'IFR',
+            priority: 0,
+          },
+          // Smaller airport sitting close to KDFW at zoom 5 (should be dropped in favor of KDFW)
+          {
+            icaoId: 'KFTW',
+            obsTime: nowSec - 60,
+            lat: 32.8198,
+            lon: -97.3624,
+            fltCat: 'VFR',
+            priority: 6,
+          },
+          // Sparse distant airport well away from neighbors (should stay visible)
+          {
+            icaoId: 'KELP',
+            obsTime: nowSec - 60,
+            lat: 31.8072,
+            lon: -106.3776,
+            fltCat: 'VFR',
+            priority: 2,
+          },
+        ],
+      },
+    };
+
+    const proj = projectViewport(5, 31.5, -100, 900, 500, cache, nowMs);
+    const ids = proj.stations.map((s) => s.id);
+    expect(ids).toContain('KDFW');
+    expect(ids).toContain('KELP');
+
+    const decluttered = declutterStations(proj.stations, 900, 500, 5, 1);
+    const keptIds = decluttered.map((s) => s.id);
+    expect(keptIds).toContain('50R');
+    expect(keptIds).toContain('KDFW');
+    expect(keptIds).toContain('KELP');
+    expect(keptIds).not.toContain('KFTW');
+
+    // Critical local stations (KHYI/KAUS/KBAZ) stay visible at regional zooms (>= 6.5)
+    // even when close to 50R on compact viewports
+    const regionalCache: WeatherCache = {
+      metar: {
+        fetched: nowSec,
+        data: [
+          { icaoId: 'KHYI', obsTime: nowSec - 60, lat: 29.8936, lon: -97.8647, fltCat: 'VFR', priority: 4 },
+          { icaoId: 'KAUS', obsTime: nowSec - 60, lat: 30.1945, lon: -97.6699, fltCat: 'VFR', priority: 3 },
+          { icaoId: 'KBAZ', obsTime: nowSec - 60, lat: 29.7045, lon: -98.0422, fltCat: 'VFR', priority: 5 },
+        ],
+      },
+    };
+    const regionalProj = projectViewport(6.5, 29.8503, -97.6724, 480, 320, regionalCache, nowMs);
+    const regionalKept = declutterStations(regionalProj.stations, 480, 320, 6.5, 1).map((s) => s.id);
+    expect(regionalKept).toContain('50R');
+    expect(regionalKept).toContain('KHYI');
+    expect(regionalKept).toContain('KAUS');
+    expect(regionalKept).toContain('KBAZ');
   });
 });
 

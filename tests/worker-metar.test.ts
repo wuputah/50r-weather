@@ -3,7 +3,10 @@ import {
   MIN_METAR_STATIONS,
   mergeWeatherSnapshot,
   parseMetarCsv,
+  parseMetarCsvAll,
+  parseStationMetaJson,
   parseStationNamesJson,
+  validateConusMetarObservations,
   validateMetarObservations,
   type MetarObs,
   type WeatherSnapshotPayload,
@@ -245,5 +248,31 @@ describe('worker stations.cache.json parser', () => {
       KHYI: 'San Marcos Muni, TX, US',
       KGTU: 'Georgetown Muni, TX, US',
     });
+  });
+
+  it('extracts CONUS station metadata including priority and parses local + conus METARs in one pass', () => {
+    const metaJson = JSON.stringify([
+      { id: 'KDFW', icaoId: 'KDFW', site: 'Dallas/Ft Worth Intl', lat: 32.8998, lon: -97.0403, state: 'TX', country: 'US', priority: 0 },
+      { id: 'KHYI', icaoId: 'KHYI', site: 'San Marcos Muni', lat: 29.89584, lon: -97.86644, state: 'TX', country: 'US', priority: 4 },
+      { id: 'EGLL', icaoId: 'EGLL', site: 'London Heathrow', lat: 51.47, lon: -0.4543, state: '', country: 'GB', priority: 0 },
+    ]);
+    const meta = parseStationMetaJson(metaJson);
+    expect(meta).toEqual({
+      KDFW: { name: 'Dallas/Ft Worth Intl, TX, US', priority: 0 },
+      KHYI: { name: 'San Marcos Muni, TX, US', priority: 4 },
+    });
+
+    const csv = [
+      CSV_HEADER,
+      makeCsvRow({ id: 'KHYI', time: '2026-12-22T18:03:00.000Z', lat: 29.8958, lon: -97.8664 }),
+      makeCsvRow({ id: 'KDFW', time: '2026-12-22T18:00:00.000Z', lat: 32.8998, lon: -97.0403 }),
+      makeCsvRow({ id: 'EGLL', time: '2026-12-22T18:00:00.000Z', lat: 51.47, lon: -0.4543 }),
+    ].join('\n');
+    const parsed = parseMetarCsvAll(csv, meta);
+    expect(parsed.local.map((r) => r.icaoId)).toEqual(['KHYI']);
+    expect(parsed.local[0].priority).toBe(4);
+    expect(parsed.conus.map((r) => r.icaoId).sort()).toEqual(['KDFW', 'KHYI']);
+    expect(parsed.conus.find((r) => r.icaoId === 'KDFW')?.priority).toBe(0);
+    expect(() => validateConusMetarObservations(parsed.conus, 0)).toThrow('min 1000');
   });
 });

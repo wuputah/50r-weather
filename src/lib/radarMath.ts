@@ -3,6 +3,7 @@ import {
   FIELD_LAT,
   FIELD_LON,
   NO_METAR_AIRPORT_NAMES,
+  PRIMARY_METAR_PRIORITY,
   RADAR_AIRPORTS,
   RADAR_METAR_RADIUS_NM,
 } from '~/config/station';
@@ -248,7 +249,7 @@ export const DEFAULT_RADAR_ZOOM = 8;
 export const RADAR_RANGE_RINGS_NM = [25, 50, 100] as const;
 export const DEFAULT_RING_RADIUS_NM = 100;
 export const DEFAULT_TRAFFIC_RING_RADIUS_NM = 25;
-export const DEFAULT_RING_FILL_RATIO = 0.84;
+export const DEFAULT_RING_FILL_RATIO = 0.92;
 
 export type MapLayerMode = 'radar' | 'traffic';
 
@@ -400,7 +401,7 @@ export function computeRadarVectorScale(viewportW: number, viewportH: number): n
   return Math.max(0.85, Math.min(2, Math.min(viewportW / 440, viewportH / 330)));
 }
 
-export const STATION_VECTOR_SCALE = 0.8;
+export const STATION_VECTOR_SCALE = 0.64;
 
 export function stationLabelFontPx(stationScale: number): number {
   return Math.max(8, Math.round(11 * stationScale));
@@ -427,24 +428,40 @@ function buildProjectedStations(
   left: number,
   top: number,
   data: WeatherCache,
-  nowMs: number
+  nowMs: number,
+  viewport?: { width: number; height: number }
 ): ProjectedStation[] {
-  const metars = fresh(data, 'metar', 1800, nowMs) || [];
+  const localMetars = fresh(data, 'metar', 1800, nowMs) || [];
+  const conusMetars = fresh(data, 'metarConus', 1800, nowMs) || [];
+  const hasConus = conusMetars.length > 0;
   const nowSec = nowMs / 1000;
 
   const latestByIcao = new Map<string, MetarObservation>();
-  for (const r of metars) {
+  for (const r of [...conusMetars, ...localMetars]) {
     if (!r.icaoId || !num(r.obsTime) || nowSec - r.obsTime >= 5400) continue;
     const key = r.icaoId.trim().toUpperCase();
     const prev = latestByIcao.get(key);
-    if (!prev || r.obsTime > prev.obsTime) {
+    if (!prev) {
       latestByIcao.set(key, r);
+    } else if (r.obsTime > prev.obsTime) {
+      latestByIcao.set(key, {
+        ...r,
+        name: r.name ?? prev.name,
+        priority: num(r.priority) ? r.priority : prev.priority,
+      });
+    } else if ((!prev.name && r.name) || (!num(prev.priority) && num(r.priority))) {
+      latestByIcao.set(key, {
+        ...prev,
+        name: prev.name ?? r.name,
+        priority: num(prev.priority) ? prev.priority : r.priority,
+      });
     }
   }
 
   const stations: ProjectedStation[] = [];
   const seenMetarIds = new Set<string>();
   const seenDisplayIds = new Set<string>();
+  const vpMargin = 60;
 
   for (const { id, lat: sLat, lon: sLon, metarId } of RADAR_AIRPORTS) {
     seenMetarIds.add(metarId);
@@ -461,20 +478,152 @@ function buildProjectedStations(
     if (seenMetarIds.has(icaoId)) continue;
     if (!/^[A-Z0-9]{4}$/.test(icaoId)) continue;
     if (!num(m.lat) || !num(m.lon)) continue;
-    if (distanceNm(FIELD_LAT, FIELD_LON, m.lat, m.lon) > RADAR_METAR_RADIUS_NM) continue;
+    if (!hasConus && distanceNm(FIELD_LAT, FIELD_LON, m.lat, m.lon) > RADAR_METAR_RADIUS_NM) {
+      continue;
+    }
+
+    const x = lonToWorldX(m.lon, world) - left;
+    const y = latToWorldY(m.lat, world) - top;
+    if (
+      viewport &&
+      hasConus &&
+      (x < -vpMargin || x > viewport.width + vpMargin || y < -vpMargin || y > viewport.height + vpMargin)
+    ) {
+      continue;
+    }
 
     const id = formatMetarDisplayId(icaoId);
     if (seenDisplayIds.has(id)) continue;
     seenDisplayIds.add(id);
 
-    const x = lonToWorldX(m.lon, world) - left;
-    const y = latToWorldY(m.lat, world) - top;
     const cat = flightCat(m);
     const color = CAT_COLORS[cat] || '#aab5bf';
     stations.push({ id, lat: m.lat, x, y, m, cat, color });
   }
 
   return stations;
+}
+
+const CRITICAL_LOCAL_STATION_SET = new Set<string>(PRIMARY_METAR_PRIORITY);
+
+export function maxAllowedStationPriority(zoom: number): number {
+  if (zoom <= 5.0) return 2;
+  if (zoom <= 6.0) return 3;
+  return 9;
+}
+
+export function minStationDotSpacingPx(zoom: number, vectorScale: number): number {
+  const base =
+    zoom <= 4.5
+      ? 95
+      : zoom <= 5.5
+        ? 74
+        : zoom <= 6.5
+          ? 52
+          : zoom <= 7.5
+            ? 32
+            : zoom <= 8.5
+              ? 22
+              : 14;
+  return base * Math.max(0.85, Math.min(1.4, vectorScale * 0.8));
+}
+
+/**
+ * Deterministically filters out overlapping station dots using a spatial grid hash.
+ * Pinned local airports always win, followed by AWC `priority` (0 = major hub -> 9 = small strip),
+ * then station ID — preventing airports from flickering while panning.
+ */
+export function declutterStations(
+  stations: readonly ProjectedStation[],
+  viewportW: number,
+  viewportH: number,
+  zoom: number,
+  vectorScale = 1
+): ProjectedStation[] {
+  const spacing = minStationDotSpacingPx(zoom, vectorScale);
+  const maxPriority = maxAllowedStationPriority(zoom);
+  if (stations.length <= 2 || spacing <= 0) return [...stations];
+
+  const sorted = [...stations].sort((a, b) => {
+    const rankA = STATION_PRIORITY_RANK.get(a.id) ?? 999;
+    const rankB = STATION_PRIORITY_RANK.get(b.id) ?? 999;
+    if (rankA !== rankB) return rankA - rankB;
+
+    const priA = num(a.m?.priority) ? a.m.priority : 9;
+    const priB = num(b.m?.priority) ? b.m.priority : 9;
+    if (priA !== priB) return priA - priB;
+
+    return a.id.localeCompare(b.id);
+  });
+
+  const minDistSq = spacing * spacing;
+  const grid = new Map<string, Array<{ x: number; y: number }>>();
+  const margin = 40;
+  const kept: ProjectedStation[] = [];
+
+  const insert = (x: number, y: number) => {
+    const cx = Math.floor(x / spacing);
+    const cy = Math.floor(y / spacing);
+    const key = `${cx}:${cy}`;
+    let bucket = grid.get(key);
+    if (!bucket) {
+      bucket = [];
+      grid.set(key, bucket);
+    }
+    bucket.push({ x, y });
+  };
+
+  const hasNeighbor = (x: number, y: number): boolean => {
+    const cx = Math.floor(x / spacing);
+    const cy = Math.floor(y / spacing);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const bucket = grid.get(`${cx + dx}:${cy + dy}`);
+        if (!bucket) continue;
+        for (const p of bucket) {
+          const ddx = p.x - x;
+          const ddy = p.y - y;
+          if (ddx * ddx + ddy * ddy < minDistSq) return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  for (const s of sorted) {
+    const isAlwaysKeep =
+      s.id === '50R' || (zoom >= 6.5 && CRITICAL_LOCAL_STATION_SET.has(s.id));
+    if (
+      !isAlwaysKeep &&
+      (s.x < -margin || s.x > viewportW + margin || s.y < -margin || s.y > viewportH + margin)
+    ) {
+      continue;
+    }
+
+    if (isAlwaysKeep) {
+      if (
+        s.id !== '50R' &&
+        (s.x < -margin || s.x > viewportW + margin || s.y < -margin || s.y > viewportH + margin)
+      ) {
+        continue;
+      }
+      kept.push(s);
+      if (s.x >= -margin && s.x <= viewportW + margin && s.y >= -margin && s.y <= viewportH + margin) {
+        insert(s.x, s.y);
+      }
+      continue;
+    }
+
+    const stationPri = num(s.m?.priority) ? s.m.priority : 9;
+    const isPinnedLocal = STATION_PRIORITY_RANK.has(s.id) && zoom >= 6.0;
+    if (!isPinnedLocal && stationPri > maxPriority) continue;
+
+    if (hasNeighbor(s.x, s.y)) continue;
+    kept.push(s);
+    insert(s.x, s.y);
+  }
+
+  return kept;
 }
 
 export function projectViewport(
@@ -496,7 +645,10 @@ export function projectViewport(
   const world = 256 * 2 ** zoom;
   const left = lonToWorldX(lon, world) - viewportW / 2;
   const top = latToWorldY(lat, world) - viewportH / 2;
-  const stations = buildProjectedStations(world, left, top, data, nowMs);
+  const stations = buildProjectedStations(world, left, top, data, nowMs, {
+    width: viewportW,
+    height: viewportH,
+  });
   return { W: viewportW, H: viewportH, world, left, top, stations };
 }
 
@@ -801,11 +953,11 @@ export interface StationLabelLayout {
 
 const STATION_PRIORITY_ORDER = [
   '50R',
-  '84R',
   'KHYI',
   'KAUS',
   'KSAT',
   'KBAZ',
+  '84R',
   'KEDC',
   'KGTU',
   'KSSF',
@@ -897,6 +1049,9 @@ export function layoutStationLabels(
     const rankA = STATION_PRIORITY_RANK.get(a.id) ?? 999;
     const rankB = STATION_PRIORITY_RANK.get(b.id) ?? 999;
     if (rankA !== rankB) return rankA - rankB;
+    const priA = num(a.m?.priority) ? a.m.priority : 9;
+    const priB = num(b.m?.priority) ? b.m.priority : 9;
+    if (priA !== priB) return priA - priB;
     const distA = (a.x - refX) ** 2 + (a.y - refY) ** 2;
     const distB = (b.x - refX) ** 2 + (b.y - refY) ** 2;
     if (distA !== distB) return distA - distB;
@@ -991,7 +1146,16 @@ export function findHoveredStation(
   const cursorY = clientY - rect.top;
   const vectorScale = computeRadarVectorScale(rect.width, rect.height);
   const stationScale = vectorScale * STATION_VECTOR_SCALE;
-  const { stations } = projectViewport(zoom, centerLat, centerLon, rect.width, rect.height, data, nowMs);
+  const { stations: rawStations } = projectViewport(
+    zoom,
+    centerLat,
+    centerLon,
+    rect.width,
+    rect.height,
+    data,
+    nowMs
+  );
+  const stations = declutterStations(rawStations, rect.width, rect.height, zoom, vectorScale);
   const layout = layoutStationLabels(stations, rect.width, rect.height, stationScale);
 
   const dotHitRadius = Math.max(16, 12 * vectorScale);
