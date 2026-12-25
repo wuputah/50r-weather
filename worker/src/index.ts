@@ -38,10 +38,12 @@ const MAX_POS_AGE_SEC = 60;
 
 const WEATHER_OBJECT_KEY = 'weather.json';
 const CONUS_METAR_OBJECT_KEY = 'metars-conus.json';
+const AIRPORTS_INDEX_OBJECT_KEY = 'airports-index.json';
 const STATION_META_KEY = 'station-meta.json';
 const STATION_META_TTL_SEC = 7 * 24 * 60 * 60;
 const WEATHER_EDGE_CACHE_TTL_SEC = 60;
 const WEATHER_CRON_INTERVAL_SEC = 300;
+const AIRPORTS_INDEX_CACHE_TTL_SEC = 86_400;
 const TRAFFIC_CACHE_TTL_SEC = 10;
 const TFR_TEXT_CACHE_TTL_SEC = 600;
 
@@ -596,6 +598,33 @@ async function handleMetarsConus(env: Env): Promise<Response> {
   });
 }
 
+async function handleAirportsIndex(env: Env): Promise<Response> {
+  const obj = await env.WEATHER_BUCKET.get(AIRPORTS_INDEX_OBJECT_KEY);
+  if (!obj) {
+    return new Response(
+      JSON.stringify({ error: 'airports-index.json unavailable' }),
+      {
+        status: 404,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          ...CORS_HEADERS,
+        },
+      }
+    );
+  }
+
+  return new Response(await obj.text(), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': `public, max-age=${AIRPORTS_INDEX_CACHE_TTL_SEC}`,
+      'X-Source': 'r2',
+      ...CORS_HEADERS,
+    },
+  });
+}
+
 async function handleTfrDetail(notamId: string | null): Promise<Response> {
   if (!isValidTfrNotamId(notamId)) {
     return new Response(JSON.stringify({ error: 'Invalid TFR NOTAM id' }), {
@@ -662,18 +691,25 @@ export default {
     if (
       url.pathname !== '/api/weather' &&
       url.pathname !== '/api/metars-conus' &&
+      url.pathname !== '/api/airports-index' &&
       url.pathname !== '/api/traffic' &&
       url.pathname !== '/api/tfr'
     ) {
       return new Response('Not Found', { status: 404, headers: CORS_HEADERS });
     }
 
-    if (url.pathname === '/api/weather' || url.pathname === '/api/metars-conus') {
+    if (
+      url.pathname === '/api/weather' ||
+      url.pathname === '/api/metars-conus' ||
+      url.pathname === '/api/airports-index'
+    ) {
       try {
         const response =
           url.pathname === '/api/weather'
             ? await handleWeather(env)
-            : await handleMetarsConus(env);
+            : url.pathname === '/api/metars-conus'
+              ? await handleMetarsConus(env)
+              : await handleAirportsIndex(env);
         return request.method === 'HEAD'
           ? new Response(null, { status: response.status, headers: response.headers })
           : response;

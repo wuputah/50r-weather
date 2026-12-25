@@ -264,9 +264,9 @@ When the user selects an airport whose METAR (or nearest METAR) is **not** in th
 - **Tests & Verification:**
   - Add unit tests in `tests/airport-index-builder.test.ts` covering CSV parsing (quoted commas, escaping), airport type/country filtering, ID selection (`icao`/`local_code`/`gps_code`), elevation conversion, and coordinate rounding.
   - Run `node scripts/build-airports-index.mjs`, inspect output count/size, and spot-check `50R`, `84R`, `KHYI`, `KAUS`, `KDFW`.
-  - Seed local R2 (`pnpm --dir worker exec wrangler r2 object put lfc-tv-weather/airports-index.json --local --file <output>`) and smoke-test both `:8780/api/airports-index` and `:8787/api/airports-index`.
+  - Seed local R2 (`pnpm airports:upload:local`) and smoke-test both `:8780/api/airports-index` and `:8787/api/airports-index`.
   - Run `pnpm typecheck && pnpm worker:typecheck && pnpm test && pnpm build:static`.
-- **Gate:** **Pause for human verification, prod R2 upload (`wrangler r2 object put lfc-tv-weather/airports-index.json --remote --file <output>`), & git commit.**
+- **Gate:** **Pause for human verification, prod R2 upload (`pnpm airports:upload`), & git commit.**
 
 ---
 
