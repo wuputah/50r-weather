@@ -30,6 +30,92 @@ export const METAR_STATION_INFO_BBOX = [
 
 export const AWC_METAR_CSV_URL = 'https://aviationweather.gov/data/cache/metars.cache.csv';
 export const AWC_STATION_INFO_URL = 'https://aviationweather.gov/data/cache/stations.cache.json';
+export const AWC_METAR_API_URL = 'https://aviationweather.gov/api/data/metar';
+const VALID_ICAO_RE = /^[A-Z0-9]{4}$/;
+
+export function isValidIcaoId(raw: string | null | undefined): raw is string {
+  if (typeof raw !== 'string') return false;
+  return VALID_ICAO_RE.test(raw.trim().toUpperCase());
+}
+
+export function awcMetarJsonUrl(icaoId: string, hours = 3): string {
+  const clean = icaoId.trim().toUpperCase();
+  return `${AWC_METAR_API_URL}?ids=${encodeURIComponent(clean)}&format=json&hours=${hours}`;
+}
+
+export function normalizeAwcMetarJson(payload: unknown): MetarObs[] {
+  if (!Array.isArray(payload)) return [];
+
+  const byKey = new Map<string, MetarObs>();
+  for (const item of payload) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const icaoId = typeof rec.icaoId === 'string' ? rec.icaoId.trim().toUpperCase() : '';
+    if (!VALID_ICAO_RE.test(icaoId) || !isNum(rec.obsTime)) continue;
+
+    const obsTime = rec.obsTime > 1e12 ? Math.floor(rec.obsTime / 1000) : Math.floor(rec.obsTime);
+    const rawOb = typeof rec.rawOb === 'string' ? rec.rawOb.trim() : '';
+    const wspd = isNum(rec.wspd) ? rec.wspd : null;
+    const wdir: number | 'VRB' | null =
+      typeof rec.wdir === 'string' && rec.wdir.trim().toUpperCase() === 'VRB'
+        ? 'VRB'
+        : isNum(rec.wdir)
+          ? rec.wdir === 0 && (wspd ?? 0) > 0 && VRB_WIND_RE.test(rawOb)
+            ? 'VRB'
+            : rec.wdir
+          : null;
+    const altim = isNum(rec.altim) ? Math.round(rec.altim * 10) / 10 : null;
+    const visib: number | string | null =
+      typeof rec.visib === 'number' && Number.isFinite(rec.visib)
+        ? rec.visib
+        : typeof rec.visib === 'string' && rec.visib.trim()
+          ? rec.visib.trim()
+          : null;
+    const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : undefined;
+    const wxString =
+      typeof rec.wxString === 'string' && rec.wxString.trim() ? rec.wxString.trim() : null;
+    const fltCat =
+      typeof rec.fltCat === 'string' && rec.fltCat.trim() && rec.fltCat.trim().toLowerCase() !== 'null'
+        ? rec.fltCat.trim()
+        : null;
+
+    const clouds: MetarCloudLayer[] = [];
+    if (Array.isArray(rec.clouds)) {
+      for (const layer of rec.clouds) {
+        if (!layer || typeof layer !== 'object') continue;
+        const l = layer as Record<string, unknown>;
+        const cover = typeof l.cover === 'string' ? l.cover.trim().toUpperCase() : '';
+        if (!cover) continue;
+        const base = isNum(l.base) ? l.base : null;
+        clouds.push({ cover, base });
+      }
+    }
+
+    const key = `${icaoId}:${obsTime}`;
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        icaoId,
+        obsTime,
+        lat: isNum(rec.lat) ? rec.lat : null,
+        lon: isNum(rec.lon) ? rec.lon : null,
+        ...(name ? { name } : {}),
+        temp: isNum(rec.temp) ? rec.temp : null,
+        dewp: isNum(rec.dewp) ? rec.dewp : null,
+        altim,
+        wdir,
+        wspd,
+        wgst: isNum(rec.wgst) ? rec.wgst : null,
+        visib,
+        wxString,
+        clouds,
+        fltCat,
+        rawOb: rawOb || null,
+      });
+    }
+  }
+
+  return Array.from(byKey.values()).sort((a, b) => b.obsTime - a.obsTime);
+}
 
 export const MIN_METAR_STATIONS = 40;
 export const MIN_CONUS_METAR_STATIONS = 1000;
