@@ -14,6 +14,7 @@ function getLanIp() {
 
 const children = [];
 let cronTimer = null;
+let initialCronTimer = null;
 
 function start(name, cmd, args, extraEnv = {}) {
   const child = spawn(cmd, args, {
@@ -49,6 +50,10 @@ let shuttingDown = false;
 function shutdown(exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (initialCronTimer) {
+    clearTimeout(initialCronTimer);
+    initialCronTimer = null;
+  }
   if (cronTimer) {
     clearInterval(cronTimer);
     cronTimer = null;
@@ -64,25 +69,51 @@ process.on('SIGTERM', () => shutdown(0));
 
 const apiBase = process.env.VITE_API_BASE || `http://${getLanIp()}:8787`;
 const CRON_INTERVAL_MS = 5 * 60 * 1000;
+const INITIAL_CRON_RETRY_MS = 500;
+const INITIAL_CRON_MAX_ATTEMPTS = 60;
 
-async function triggerLocalCron() {
-  if (shuttingDown) return;
+async function triggerLocalCron({ quietConnectionError = false } = {}) {
+  if (shuttingDown) return false;
   try {
     const res = await fetch('http://127.0.0.1:8787/cdn-cgi/local/scheduled');
     if (res.ok) {
       process.stdout.write('[cron] refreshed local Worker snapshot\n');
-    } else {
-      process.stdout.write(`[cron] refresh failed: HTTP ${res.status}\n`);
+      return true;
     }
+    process.stdout.write(`[cron] refresh failed: HTTP ${res.status}\n`);
+    return true;
   } catch (err) {
-    process.stdout.write(`[cron] refresh error: ${err instanceof Error ? err.message : String(err)}\n`);
+    if (!quietConnectionError) {
+      process.stdout.write(`[cron] refresh error: ${err instanceof Error ? err.message : String(err)}\n`);
+    }
+    return false;
   }
+}
+
+function startCronSchedule() {
+  if (shuttingDown || cronTimer) return;
+  cronTimer = setInterval(() => {
+    void triggerLocalCron();
+  }, CRON_INTERVAL_MS);
+}
+
+async function runInitialLocalCron(attempt = 1) {
+  initialCronTimer = null;
+  if (shuttingDown) return;
+
+  const reached = await triggerLocalCron({ quietConnectionError: attempt < INITIAL_CRON_MAX_ATTEMPTS });
+  if (reached || attempt >= INITIAL_CRON_MAX_ATTEMPTS) {
+    startCronSchedule();
+    return;
+  }
+
+  initialCronTimer = setTimeout(() => {
+    void runInitialLocalCron(attempt + 1);
+  }, INITIAL_CRON_RETRY_MS);
 }
 
 start('worker', 'pnpm', ['--dir', 'worker', 'dev', '--ip', '0.0.0.0', '--port', '8787']);
 start('app', 'pnpm', ['dev'], { VITE_API_BASE: apiBase });
 
-// Wrangler doesn't auto-fire Cron Triggers in local dev; simulate */5 * * * *
-cronTimer = setInterval(() => {
-  void triggerLocalCron();
-}, CRON_INTERVAL_MS);
+// Wrangler doesn't auto-fire Cron Triggers in local dev; refresh on startup and every */5 * * * *
+void runInitialLocalCron();
