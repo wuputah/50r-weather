@@ -4,14 +4,17 @@ import type { WeatherCache } from '~/types/weather';
 interface WindsAloftSectionProps {
   data: WeatherCache;
   nowMs: number;
+  homeScopedLabel?: string;
 }
 
-export function WindsAloftSection({ data, nowMs }: WindsAloftSectionProps) {
+export function WindsAloftSection({ data, nowMs, homeScopedLabel }: WindsAloftSectionProps) {
   const rows = computeAloftRows(data, nowMs);
 
   return (
     <section className="aloftbox">
-      <h2>Winds aloft · GFS / MSL</h2>
+      <h2>
+        Winds aloft · GFS / MSL{homeScopedLabel ? ` (${homeScopedLabel})` : ''}
+      </h2>
       <div>
         {!rows ? (
           !data.aloft?.fetched && !data.aloft?.error ? (

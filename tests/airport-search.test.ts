@@ -3,7 +3,10 @@ import { HOME_AIRPORT, type AirportEntry } from '~/config/station';
 import { getAdvisories } from '~/lib/advisories';
 import {
   buildAirportIndex,
+  buildAwcUrlForAirport,
+  hasFullMetarObs,
   isHomeAirport,
+  mergeMetarObservationsByKey,
   resolveActiveMetar,
   searchAirports,
 } from '~/lib/airportSearch';
@@ -163,6 +166,47 @@ describe('airportSearch helpers', () => {
     const noneRes = resolveActiveMetar(T82_STRIP, reports, NOW_SEC, 10);
     expect(noneRes).toBeNull();
   });
+
+  it('prefers full METAR observations over compact CONUS entries and builds dynamic AWC URLs', () => {
+    const compact: MetarObservation = {
+      icaoId: 'KDFW',
+      obsTime: NOW_SEC - 120,
+      lat: 32.8998,
+      lon: -97.0403,
+      name: 'Dallas/Ft Worth Intl, TX',
+      priority: 0,
+      wdir: 180,
+      wspd: 12,
+      fltCat: 'VFR',
+      rawOb: 'METAR KDFW 252253Z 18012KT 10SM CLR 15/M09 A3013',
+    };
+    const full = makeMetar({
+      icaoId: 'kdfw',
+      obsTime: NOW_SEC - 120,
+      lat: 32.8998,
+      lon: -97.0403,
+      name: undefined,
+      temp: 15,
+      dewp: -9,
+      altim: 1020.4,
+      clouds: [{ cover: 'BKN', base: 25000 }],
+    });
+
+    expect(hasFullMetarObs(compact)).toBe(false);
+    expect(hasFullMetarObs(full)).toBe(true);
+
+    const merged = mergeMetarObservationsByKey([compact], [full]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].icaoId).toBe('KDFW');
+    expect(merged[0].temp).toBe(15);
+    expect(merged[0].clouds).toEqual([{ cover: 'BKN', base: 25000 }]);
+    expect(merged[0].name).toBe('Dallas/Ft Worth Intl, TX');
+    expect(merged[0].priority).toBe(0);
+
+    expect(buildAwcUrlForAirport(KDFW_AIRPORT, 8)).toBe(
+      'https://aviationweather.gov/gfa/?tab=obs&center=32.8998%2C-97.0403&zoom=8&basemap=vfrChart&autoRefresh=5'
+    );
+  });
 });
 
 describe('parameterized aviation, advisories, and solar helpers', () => {
@@ -259,12 +303,40 @@ describe('radarMath activeAirport and hideStationIds support', () => {
 
     const atT82 = projectViewport(7, T82_STRIP.lat, T82_STRIP.lon, 800, 600, weatherCache, NOW_MS, {
       activeAirport: T82_STRIP,
-      hideStationIds: new Set(['84R']),
+      hideStationIds: new Set(['50R', '84R']),
     });
     expect(atT82.stations.some((s) => s.id === '84R')).toBe(false);
+    expect(atT82.stations.some((s) => s.id === '50R')).toBe(false);
     const t82Station = atT82.stations.find((s) => s.id === 'T82');
     expect(t82Station).toBeDefined();
     expect(t82Station?.color).toBe('#ffdc83');
+
+    // Visiting 84R shows 84R (amber dot) and hides 50R
+    const airport84R: AirportEntry = {
+      id: '84R',
+      faaId: '84R',
+      name: 'Smithville Crawford Municipal Airport, TX',
+      lat: 30.0282,
+      lon: -97.167,
+      elevFt: 323,
+      hasMetar: false,
+    };
+    const at84R = projectViewport(7, airport84R.lat, airport84R.lon, 800, 600, weatherCache, NOW_MS, {
+      activeAirport: airport84R,
+      hideStationIds: new Set(['50R']),
+    });
+    expect(at84R.stations.some((s) => s.id === '50R')).toBe(false);
+    const s84R = at84R.stations.find((s) => s.id === '84R');
+    expect(s84R).toBeDefined();
+    expect(s84R?.color).toBe('#ffdc83');
+
+    // Even if activeAirport ID is accidentally in hideStationIds, activeAirport remains visible
+    const at84RForced = projectViewport(7, airport84R.lat, airport84R.lon, 800, 600, weatherCache, NOW_MS, {
+      activeAirport: airport84R,
+      hideStationIds: new Set(['50R', '84R']),
+    });
+    expect(at84RForced.stations.some((s) => s.id === '84R')).toBe(true);
+    expect(at84RForced.stations.some((s) => s.id === '50R')).toBe(false);
 
     // Decluttering keeps activeAirport even at low zoom
     const kept = declutterStations(atT82.stations, 800, 600, 4.5, 1, T82_STRIP.id);

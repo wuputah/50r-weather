@@ -2,13 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { FormattedReport } from '~/components/RawReportsSection';
 import {
   ADSB_STALE_MS,
-  AWC_URL,
-  FIELD_LAT,
-  FIELD_LON,
+  HOME_AIRPORT,
   NO_METAR_AIRPORT_NAMES,
+  type AirportEntry,
 } from '~/config/station';
 import { useTraffic } from '~/hooks/useTraffic';
 import { getActiveSigmets, getActiveTfrs, type ActiveSigmet, type ActiveTfr } from '~/lib/advisories';
+import { buildAwcUrlForAirport, isHomeAirport } from '~/lib/airportSearch';
 import { useAircraftPhoto } from '~/lib/aircraftPhotos';
 import { lookupAircraftDescription } from '~/lib/aircraftTypes';
 import {
@@ -17,6 +17,7 @@ import {
   clampRadarZoom,
   computeDefaultRadarZoom,
   DEFAULT_RADAR_ZOOM,
+  distanceNm,
   findHoveredTarget,
   getDefaultRingRadiusNm,
   getVisibleTileRange,
@@ -92,11 +93,13 @@ type CameraAnim =
 interface RadarPanelProps {
   data: WeatherCache;
   nowMs: number;
+  activeAirport?: AirportEntry;
   mock?: string;
   sleepActive: boolean;
   expanded: boolean;
   onToggleExpand: () => void;
   onCollapse: () => void;
+  onIdleReset?: () => void;
 }
 
 function easeOutCubic(t: number): number {
@@ -133,11 +136,13 @@ function saveTrafficFilter(filter: TrafficFilterMode): void {
 export function RadarPanel({
   data,
   nowMs,
+  activeAirport = HOME_AIRPORT,
   mock,
   sleepActive,
   expanded,
   onToggleExpand,
   onCollapse,
+  onIdleReset,
 }: RadarPanelProps) {
   const [awcMode, setAwcMode] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -152,9 +157,26 @@ export function RadarPanel({
   const [selectedSigmet, setSelectedSigmet] = useState<ActiveSigmet | null>(null);
   const pinnedHitRef = useRef(false);
 
+  const trafficSupported = Boolean(activeAirport.supportsTraffic);
+  const hideStationIds = useMemo(() => {
+    if (isHomeAirport(activeAirport)) return undefined;
+    const activeId = activeAirport.id.trim().toUpperCase();
+    const hidden = new Set<string>();
+    for (const id of Object.keys(NO_METAR_AIRPORT_NAMES)) {
+      if (id !== activeId) hidden.add(id);
+    }
+    return hidden.size > 0 ? hidden : undefined;
+  }, [activeAirport]);
+  const effectiveLayer: MapLayerMode = trafficSupported ? activeLayer : 'radar';
+  const awcUrl = useMemo(() => buildAwcUrlForAirport(activeAirport, 8), [activeAirport]);
+
   const traffic = useTraffic({
-    enabled: true,
-    paused: awcMode || sleepActive || (activeLayer !== 'traffic' && !prefetchTraffic),
+    enabled: trafficSupported,
+    paused:
+      !trafficSupported ||
+      awcMode ||
+      sleepActive ||
+      (effectiveLayer !== 'traffic' && !prefetchTraffic),
     mock,
   });
 
@@ -168,12 +190,22 @@ export function RadarPanel({
   const nowMsRef = useRef(nowMs);
   nowMsRef.current = nowMs;
 
+  const activeAirportRef = useRef<AirportEntry>(activeAirport);
+  activeAirportRef.current = activeAirport;
+
+  const hideStationIdsRef = useRef<ReadonlySet<string> | undefined>(hideStationIds);
+  hideStationIdsRef.current = hideStationIds;
+
+  const trafficSupportedRef = useRef(trafficSupported);
+  trafficSupportedRef.current = trafficSupported;
+
   const trafficRef = useRef<TrafficSnapshot | null>(traffic);
   trafficRef.current = traffic;
 
-  const activeLayerRef = useRef<MapLayerMode>(activeLayer);
-  activeLayerRef.current = activeLayer;
-  const prevLayerRef = useRef<MapLayerMode>(activeLayer);
+  const activeLayerRef = useRef<MapLayerMode>(effectiveLayer);
+  activeLayerRef.current = effectiveLayer;
+  const prevLayerRef = useRef<MapLayerMode>(effectiveLayer);
+  const prevAirportIdRef = useRef<string>(activeAirport.id);
 
   const trafficFilterRef = useRef<TrafficFilterMode>(trafficFilter);
   trafficFilterRef.current = trafficFilter;
@@ -189,9 +221,12 @@ export function RadarPanel({
   const onCollapseRef = useRef(onCollapse);
   onCollapseRef.current = onCollapse;
 
+  const onIdleResetRef = useRef(onIdleReset);
+  onIdleResetRef.current = onIdleReset;
+
   const cameraRef = useRef<CameraState>({
-    lat: FIELD_LAT,
-    lon: FIELD_LON,
+    lat: activeAirport.lat,
+    lon: activeAirport.lon,
     zoom: DEFAULT_RADAR_ZOOM,
   });
   const autoZoomRef = useRef(true);
@@ -495,9 +530,11 @@ export function RadarPanel({
       data: dataRef.current,
       nowMs: nowMsRef.current,
       traffic: trafficRef.current,
-      trafficEnabled: !showRadar,
+      trafficEnabled: trafficSupportedRef.current && !showRadar,
       trafficFilter: trafficFilterRef.current,
       trafficNowMs: Date.now(),
+      activeAirport: activeAirportRef.current,
+      hideStationIds: hideStationIdsRef.current,
     });
   }, [getActiveFrame]);
 
@@ -668,18 +705,19 @@ export function RadarPanel({
     setHoveredHit(null);
     autoZoomRef.current = true;
     clearZoomStorage();
+    const target = activeAirportRef.current;
     const { width, height } = viewportRef.current;
     startCameraAnim({
       kind: 'panTo',
       startLat: cameraRef.current.lat,
       startLon: cameraRef.current.lon,
       startZoom: cameraRef.current.zoom,
-      targetLat: FIELD_LAT,
-      targetLon: FIELD_LON,
+      targetLat: target.lat,
+      targetLon: target.lon,
       targetZoom: computeDefaultRadarZoom(
         width,
         height,
-        FIELD_LAT,
+        target.lat,
         getDefaultRingRadiusNm(activeLayerRef.current)
       ),
       startTime: performance.now(),
@@ -738,7 +776,7 @@ export function RadarPanel({
           const fitted = computeDefaultRadarZoom(
             width,
             height,
-            FIELD_LAT,
+            activeAirportRef.current.lat,
             getDefaultRingRadiusNm(activeLayerRef.current)
           );
           cameraRef.current.zoom = fitted;
@@ -791,7 +829,7 @@ export function RadarPanel({
     frameIndexRef.current = 0;
   }, [awcMode, radarIsValid, radarStamp]);
 
-  // Sync tiles & draw immediately when radar, traffic, active layer, or expand state changes
+  // Sync tiles & draw immediately when radar, traffic, active layer, airport, or expand state changes
   useEffect(() => {
     if (awcMode) return;
     updateStamp();
@@ -802,7 +840,8 @@ export function RadarPanel({
     radarIsValid,
     radarStamp,
     metarFetched,
-    activeLayer,
+    activeAirport,
+    effectiveLayer,
     traffic,
     trafficFilter,
     expanded,
@@ -812,19 +851,77 @@ export function RadarPanel({
     updateStamp,
   ]);
 
+  // Re-center and auto-fit when activeAirport changes; force radar layer when traffic unsupported
+  useEffect(() => {
+    const prevId = prevAirportIdRef.current;
+    if (prevId === activeAirport.id) return;
+    prevAirportIdRef.current = activeAirport.id;
+
+    markActivity();
+    clearHoveredHit();
+    setSelectedTfr(null);
+    setSelectedSigmet(null);
+
+    if (!activeAirport.supportsTraffic) {
+      setPrefetchTraffic(false);
+      setActiveLayer('radar');
+    }
+
+    const nextLayer: MapLayerMode = activeAirport.supportsTraffic ? activeLayerRef.current : 'radar';
+    autoZoomRef.current = true;
+    const { width, height } = viewportRef.current;
+    const targetZoom = computeDefaultRadarZoom(
+      width,
+      height,
+      activeAirport.lat,
+      getDefaultRingRadiusNm(nextLayer)
+    );
+    const cam = cameraRef.current;
+    const jumpDistNm = distanceNm(cam.lat, cam.lon, activeAirport.lat, activeAirport.lon);
+
+    if (jumpDistNm > 500 || awcModeRef.current) {
+      stopCameraAnim();
+      cameraRef.current = { lat: activeAirport.lat, lon: activeAirport.lon, zoom: targetZoom };
+      updateStamp();
+      syncTiles(false);
+      scheduleDraw();
+    } else {
+      startCameraAnim({
+        kind: 'panTo',
+        startLat: cam.lat,
+        startLon: cam.lon,
+        startZoom: cam.zoom,
+        targetLat: activeAirport.lat,
+        targetLon: activeAirport.lon,
+        targetZoom,
+        startTime: performance.now(),
+        durationMs: HOME_TWEEN_MS,
+      });
+    }
+  }, [
+    activeAirport,
+    clearHoveredHit,
+    markActivity,
+    scheduleDraw,
+    startCameraAnim,
+    stopCameraAnim,
+    syncTiles,
+    updateStamp,
+  ]);
+
   // Clear aircraft tooltip when switching back to radar layer
   useEffect(() => {
-    if (activeLayer !== 'traffic') {
+    if (effectiveLayer !== 'traffic') {
       setHoveredHit((prev) => (prev?.kind === 'aircraft' ? null : prev));
     }
-  }, [activeLayer]);
+  }, [effectiveLayer]);
 
   // Adjust auto-fit zoom between 100 NM (radar) and 25 NM (traffic) on layer switch
   useEffect(() => {
     if (awcMode) return;
     const prev = prevLayerRef.current;
-    prevLayerRef.current = activeLayer;
-    if (prev === activeLayer || !autoZoomRef.current) return;
+    prevLayerRef.current = effectiveLayer;
+    if (prev === effectiveLayer || !autoZoomRef.current) return;
 
     const { width, height } = viewportRef.current;
     if (width <= 0 || height <= 0) return;
@@ -832,8 +929,8 @@ export function RadarPanel({
     const targetZoom = computeDefaultRadarZoom(
       width,
       height,
-      FIELD_LAT,
-      getDefaultRingRadiusNm(activeLayer)
+      activeAirportRef.current.lat,
+      getDefaultRingRadiusNm(effectiveLayer)
     );
     if (Math.abs(targetZoom - cameraRef.current.zoom) < 1e-4) return;
 
@@ -848,20 +945,20 @@ export function RadarPanel({
       startTime: performance.now(),
       durationMs: HOME_TWEEN_MS,
     });
-  }, [activeLayer, awcMode, startCameraAnim]);
+  }, [effectiveLayer, awcMode, startCameraAnim]);
 
   // Reset phase timer when waking from sleep or leaving AWC mode
   useEffect(() => {
-    if (!awcMode && !sleepActive) {
+    if (!awcMode && !sleepActive && trafficSupported) {
       phaseStartMsRef.current = Date.now();
       setPhaseCountdownSec(RADAR_TRAFFIC_CYCLE_MS / 1000);
       setPrefetchTraffic(false);
     }
-  }, [awcMode, sleepActive]);
+  }, [awcMode, sleepActive, trafficSupported]);
 
-  // Alternate 30s radar / 30s traffic cycle
+  // Alternate 30s radar / 30s traffic cycle (only when traffic is supported for activeAirport)
   useEffect(() => {
-    if (!autoCycle || awcMode || sleepActive) {
+    if (!autoCycle || awcMode || sleepActive || !trafficSupported) {
       setPrefetchTraffic(false);
       return;
     }
@@ -889,7 +986,7 @@ export function RadarPanel({
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [autoCycle, awcMode, sleepActive]);
+  }, [autoCycle, awcMode, sleepActive, trafficSupported]);
 
   // 700 ms animation loop
   useEffect(() => {
@@ -996,14 +1093,19 @@ export function RadarPanel({
         setHoveredHit(null);
         autoZoomRef.current = true;
         clearZoomStorage();
+        prevAirportIdRef.current = HOME_AIRPORT.id;
+        activeAirportRef.current = HOME_AIRPORT;
+        hideStationIdsRef.current = undefined;
+        trafficSupportedRef.current = Boolean(HOME_AIRPORT.supportsTraffic);
+        onIdleResetRef.current?.();
         const { width, height } = viewportRef.current;
         cameraRef.current = {
-          lat: FIELD_LAT,
-          lon: FIELD_LON,
+          lat: HOME_AIRPORT.lat,
+          lon: HOME_AIRPORT.lon,
           zoom: computeDefaultRadarZoom(
             width,
             height,
-            FIELD_LAT,
+            HOME_AIRPORT.lat,
             getDefaultRingRadiusNm('radar')
           ),
         };
@@ -1061,10 +1163,14 @@ export function RadarPanel({
       dataRef.current,
       nowMsRef.current,
       {
-        enabled: activeLayerRef.current === 'traffic',
+        enabled: trafficSupportedRef.current && activeLayerRef.current === 'traffic',
         snapshot: trafficRef.current,
         filterMode: trafficFilterRef.current,
         nowMs: Date.now(),
+      },
+      {
+        activeAirport: activeAirportRef.current,
+        hideStationIds: hideStationIdsRef.current,
       }
     );
   };
@@ -1301,7 +1407,7 @@ export function RadarPanel({
     });
   };
 
-  const isTrafficView = !awcMode && activeLayer === 'traffic';
+  const isTrafficView = !awcMode && effectiveLayer === 'traffic';
 
   const visibleTrafficCount = useMemo(() => {
     if (!traffic || !traffic.aircraft.length || traffic.fetchedMs <= 0) return 0;
@@ -1337,7 +1443,7 @@ export function RadarPanel({
           <a
             target="_blank"
             rel="noopener noreferrer"
-            href={AWC_URL}
+            href={awcUrl}
             title="Open NOAA Aviation Weather in new window"
             aria-label="Open NOAA Aviation Weather in new window"
           >
@@ -1361,51 +1467,53 @@ export function RadarPanel({
       <div className="radartools">
         {!awcMode && (
           <>
-            <div className="segctrl">
-              <button
-                type="button"
-                className={autoCycle ? 'active' : undefined}
-                title="Alternate 30s weather radar and 30s ADS-B traffic"
-                onClick={() => {
-                  markActivity();
-                  const next = !autoCycle;
-                  setAutoCycle(next);
-                  if (next) {
-                    phaseStartMsRef.current = Date.now();
-                    setPhaseCountdownSec(RADAR_TRAFFIC_CYCLE_MS / 1000);
+            {trafficSupported && (
+              <div className="segctrl">
+                <button
+                  type="button"
+                  className={autoCycle ? 'active' : undefined}
+                  title="Alternate 30s weather radar and 30s ADS-B traffic"
+                  onClick={() => {
+                    markActivity();
+                    const next = !autoCycle;
+                    setAutoCycle(next);
+                    if (next) {
+                      phaseStartMsRef.current = Date.now();
+                      setPhaseCountdownSec(RADAR_TRAFFIC_CYCLE_MS / 1000);
+                      setPrefetchTraffic(false);
+                    }
+                  }}
+                >
+                  {autoLabel}
+                </button>
+                <button
+                  type="button"
+                  className={effectiveLayer === 'radar' ? 'active' : undefined}
+                  title="Show regional weather radar"
+                  onClick={() => {
+                    markActivity();
+                    setAutoCycle(false);
                     setPrefetchTraffic(false);
-                  }
-                }}
-              >
-                {autoLabel}
-              </button>
-              <button
-                type="button"
-                className={activeLayer === 'radar' ? 'active' : undefined}
-                title="Show regional weather radar"
-                onClick={() => {
-                  markActivity();
-                  setAutoCycle(false);
-                  setPrefetchTraffic(false);
-                  setActiveLayer('radar');
-                }}
-              >
-                Radar
-              </button>
-              <button
-                type="button"
-                className={activeLayer === 'traffic' ? 'active' : undefined}
-                title="Show live ADS-B traffic"
-                onClick={() => {
-                  markActivity();
-                  setAutoCycle(false);
-                  setActiveLayer('traffic');
-                }}
-              >
-                Traffic
-              </button>
-            </div>
-            {activeLayer === 'radar' ? (
+                    setActiveLayer('radar');
+                  }}
+                >
+                  Radar
+                </button>
+                <button
+                  type="button"
+                  className={effectiveLayer === 'traffic' ? 'active' : undefined}
+                  title="Show live ADS-B traffic"
+                  onClick={() => {
+                    markActivity();
+                    setAutoCycle(false);
+                    setActiveLayer('traffic');
+                  }}
+                >
+                  Traffic
+                </button>
+              </div>
+            )}
+            {effectiveLayer === 'radar' ? (
               <button
                 type="button"
                 className="toolpill"
@@ -1468,7 +1576,7 @@ export function RadarPanel({
         onKeyDown={handleKeyDown}
       >
         <canvas ref={canvasRef} width={384} height={284} />
-        {awcMode && <iframe src={AWC_URL} title="Aviation Weather Center GFA" />}
+        {awcMode && <iframe src={awcUrl} title="Aviation Weather Center GFA" />}
         {!awcMode && (
           <>
             <div id="radarstamp" className="radarhud">

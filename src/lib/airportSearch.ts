@@ -334,3 +334,63 @@ export function resolveActiveMetar(
     isBorrowed: !ownCodes.has(normalizeId(nearest.icaoId)),
   };
 }
+
+/**
+ * Distinguishes full METAR observations (from `weather.json` or `/api/metar`) from
+ * compact `metars-conus.json` entries that omit temp/dewp/altim/visib/clouds.
+ */
+export function hasFullMetarObs(obs: MetarObservation | null | undefined): boolean {
+  if (!obs) return false;
+  return (
+    obs.temp !== undefined ||
+    obs.dewp !== undefined ||
+    obs.altim !== undefined ||
+    obs.visib !== undefined ||
+    obs.clouds !== undefined
+  );
+}
+
+/**
+ * Merges multiple METAR arrays keyed by `ICAO:obsTime`, preferring full observations
+ * over compact `metars-conus.json` entries when timestamps match.
+ */
+export function mergeMetarObservationsByKey(
+  ...lists: ReadonlyArray<readonly MetarObservation[] | undefined>
+): MetarObservation[] {
+  const byKey = new Map<string, MetarObservation>();
+  for (const list of lists) {
+    if (!list) continue;
+    for (const obs of list) {
+      if (!obs || !obs.icaoId || !num(obs.obsTime)) continue;
+      const icao = normalizeId(obs.icaoId);
+      const key = `${icao}:${obs.obsTime}`;
+      const prev = byKey.get(key);
+      if (!prev) {
+        byKey.set(key, icao === obs.icaoId ? obs : { ...obs, icaoId: icao });
+        continue;
+      }
+      const prevFull = hasFullMetarObs(prev);
+      const nextFull = hasFullMetarObs(obs);
+      if (nextFull && !prevFull) {
+        byKey.set(key, {
+          ...obs,
+          icaoId: icao,
+          name: obs.name ?? prev.name,
+          priority: num(obs.priority) ? obs.priority : prev.priority,
+        });
+      } else if ((!prev.name && obs.name) || (!num(prev.priority) && num(obs.priority))) {
+        byKey.set(key, {
+          ...prev,
+          name: prev.name ?? obs.name,
+          priority: num(prev.priority) ? prev.priority : obs.priority,
+        });
+      }
+    }
+  }
+  return Array.from(byKey.values());
+}
+
+export function buildAwcUrlForAirport(airport: AirportEntry, zoom = 8): string {
+  const center = encodeURIComponent(`${airport.lat.toFixed(4)},${airport.lon.toFixed(4)}`);
+  return `https://aviationweather.gov/gfa/?tab=obs&center=${center}&zoom=${zoom}&basemap=vfrChart&autoRefresh=5`;
+}

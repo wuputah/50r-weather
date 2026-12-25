@@ -1,4 +1,6 @@
 import { Fragment } from 'react';
+import { HOME_AIRPORT, type AirportEntry } from '~/config/station';
+import { isHomeAirport } from '~/lib/airportSearch';
 import { parseReportLines } from '~/lib/aviation';
 import { fresh } from '~/lib/time';
 import type { MetarObservation, WeatherCache } from '~/types/weather';
@@ -7,6 +9,7 @@ interface RawReportsSectionProps {
   metar: MetarObservation | null;
   data: WeatherCache;
   nowMs: number;
+  activeAirport?: AirportEntry;
 }
 
 export function FormattedReport({
@@ -41,10 +44,16 @@ export function FormattedReport({
   );
 }
 
-export function RawReportsSection({ metar, data, nowMs }: RawReportsSectionProps) {
+export function RawReportsSection({
+  metar,
+  data,
+  nowMs,
+  activeAirport = HOME_AIRPORT,
+}: RawReportsSectionProps) {
   const metarRaw = typeof metar?.rawOb === 'string' ? metar.rawOb.trim() : '';
   const tafRaw = fresh(data, 'taf', 43200, nowMs);
   const taf = typeof tafRaw === 'string' ? tafRaw.trim() : '';
+  const isHome = isHomeAirport(activeAirport);
 
   const tafFallback = data.taf?.error
     ? 'TAF feed error — retrying'
@@ -54,7 +63,7 @@ export function RawReportsSection({ metar, data, nowMs }: RawReportsSectionProps
 
   return (
     <section className="reportbox">
-      <h2>Raw aviation reports</h2>
+      <h2>Raw aviation reports{!isHome ? ' · TAF is KAUS (home field)' : ''}</h2>
       <div className="report-wells">
         <div className="report-well">
           <FormattedReport text={metarRaw} fallback="METAR unavailable" />

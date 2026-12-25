@@ -59,6 +59,7 @@ header {
   align-items: center;
   gap: .5em;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .header-logo {
@@ -77,13 +78,178 @@ header {
   letter-spacing: .03em;
   color: var(--text-primary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .header-elev {
+  flex: none;
   font-size: .92em;
   font-weight: 500;
   color: var(--text-muted);
   white-space: nowrap;
+}
+
+.airport-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  z-index: 40;
+}
+
+.airport-search-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.airport-search-icon {
+  position: absolute;
+  left: .52em;
+  width: .9em;
+  height: .9em;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.airport-search-input {
+  width: clamp(140px, 16vw, 240px);
+  padding: .26em .6em .26em 1.85em;
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+  background: var(--bg-well);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: max(11px, .8em);
+  line-height: 1.25;
+  outline: none;
+  transition: border-color .15s ease, background .15s ease;
+}
+
+.airport-search-input::placeholder {
+  color: rgba(146, 175, 217, 0.72);
+}
+
+.airport-search-input:focus {
+  border-color: var(--accent-active);
+  background: #081736;
+}
+
+.airport-search-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  width: max(100%, 310px);
+  max-height: min(360px, 55vh);
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  overflow-y: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border-control);
+  background: #081736;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  z-index: 80;
+}
+
+.airport-search-option {
+  display: flex;
+  align-items: center;
+  gap: .45em;
+  padding: .36em .52em;
+  border-radius: 5px;
+  font-size: max(11px, .78em);
+  line-height: 1.25;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.airport-search-option.highlighted {
+  background: var(--bg-control-active);
+}
+
+.airport-option-dot {
+  flex: none;
+  width: .58em;
+  height: .58em;
+  border-radius: 50%;
+  border: 1px solid transparent;
+}
+
+.airport-option-id {
+  flex: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.airport-option-faa {
+  flex: none;
+  padding: 0 .32em;
+  border-radius: 3px;
+  background: rgba(122, 162, 232, 0.14);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .88em;
+  color: var(--text-muted);
+}
+
+.airport-option-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #c9daf3;
+}
+
+.airport-search-empty {
+  padding: .45em .55em;
+  font-size: max(11px, .78em);
+  color: var(--text-muted);
+}
+
+.airport-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: .32em;
+  padding: .26em .55em;
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+  background: var(--bg-well);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: max(11px, .78em);
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.airport-reset-btn svg {
+  width: .9em;
+  height: .9em;
+  flex: none;
+}
+
+.airport-reset-btn:disabled {
+  opacity: .52;
+  cursor: default;
+}
+
+.airport-reset-btn.active {
+  border-color: var(--accent-active);
+  background: var(--bg-control-active);
+  color: var(--text-primary);
+}
+
+.airport-reset-btn.active:hover,
+.airport-reset-btn.active:focus-visible {
+  background: #17469a;
+}
+
+.windcard-empty {
+  justify-content: center;
+  gap: .25em;
 }
 
 #clock {
@@ -1550,6 +1716,25 @@ body.radarfull #radarbox {
 
   #controls {
     display: none;
+  }
+
+  .airport-search {
+    order: 3;
+    flex: 1 1 100%;
+  }
+
+  .airport-search-field {
+    flex: 1 1 auto;
+  }
+
+  .airport-search-input {
+    width: 100%;
+  }
+
+  .airport-search-menu {
+    left: 0;
+    right: 0;
+    width: auto;
   }
 
   #clock {

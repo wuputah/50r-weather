@@ -160,11 +160,6 @@ export function useBurnIn() {
         wakeDisplay();
         return;
       }
-      if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') {
-        e.preventDefault();
-        runScreenSweepRef.current(true);
-        return;
-      }
       if (sweepActiveRef.current) {
         stopScreenSweep();
         scheduleNextSweep(BURN_IN_CONFIG.sweepIntervalMs);

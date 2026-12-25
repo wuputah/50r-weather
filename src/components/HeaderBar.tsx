@@ -1,14 +1,24 @@
 import clubLogoUrl from '~/assets/club-logo.png?url';
-import { FIELD_ELEV_FT, FIELD_ID, FIELD_NAME } from '~/config/station';
-import { formatHeaderClockParts } from '~/lib/time';
+import { AirportSearch } from '~/components/AirportSearch';
+import { HOME_AIRPORT, type AirportEntry } from '~/config/station';
+import { formatHeaderClockParts, num } from '~/lib/time';
+import type { MetarObservation } from '~/types/weather';
 
 interface HeaderBarProps {
   clockNowMs: number;
+  activeAirport?: AirportEntry;
+  airports?: readonly AirportEntry[];
+  metarByIcao?: ReadonlyMap<string, MetarObservation>;
+  isLoadingIndex?: boolean;
+  searchResetSignal?: number;
+  onFocusSearch?: () => void;
+  onSelectAirport?: (airport: AirportEntry) => void;
+  onResetAirport?: () => void;
   onRefreshSweep: () => void;
   onSleepScreen: () => void;
 }
 
-export function HeaderBrand() {
+export function HeaderBrand({ activeAirport = HOME_AIRPORT }: { activeAirport?: AirportEntry }) {
   return (
     <div className="header-brand">
       <img
@@ -18,25 +28,53 @@ export function HeaderBrand() {
         width={100}
         height={100}
       />
-      <b className="header-title">
-        {FIELD_ID} · {FIELD_NAME}
+      <b className="header-title" title={`${activeAirport.id} · ${activeAirport.name}`}>
+        {activeAirport.id} · {activeAirport.name.toUpperCase()}
       </b>
-      <span className="header-elev">· {FIELD_ELEV_FT}&apos; MSL</span>
+      {num(activeAirport.elevFt) && (
+        <span className="header-elev">· {Math.round(activeAirport.elevFt).toLocaleString()}&apos; MSL</span>
+      )}
     </div>
   );
 }
 
-export function HeaderBar({ clockNowMs, onRefreshSweep, onSleepScreen }: HeaderBarProps) {
+const EMPTY_METAR_MAP = new Map<string, MetarObservation>();
+
+export function HeaderBar({
+  clockNowMs,
+  activeAirport = HOME_AIRPORT,
+  airports = [],
+  metarByIcao = EMPTY_METAR_MAP,
+  isLoadingIndex = false,
+  searchResetSignal = 0,
+  onFocusSearch,
+  onSelectAirport,
+  onResetAirport,
+  onRefreshSweep,
+  onSleepScreen,
+}: HeaderBarProps) {
   const { local, zulu } = formatHeaderClockParts(clockNowMs);
 
   return (
     <header>
-      <HeaderBrand />
+      <HeaderBrand activeAirport={activeAirport} />
+      {onSelectAirport && onResetAirport && (
+        <AirportSearch
+          activeAirport={activeAirport}
+          airports={airports}
+          metarByIcao={metarByIcao}
+          isLoadingIndex={isLoadingIndex}
+          resetSignal={searchResetSignal}
+          onFocusSearch={onFocusSearch}
+          onSelectAirport={onSelectAirport}
+          onResetAirport={onResetAirport}
+        />
+      )}
       <div id="controls">
         <button
           id="sweepBtn"
           type="button"
-          title="Run LCD screen refresh sweep (Shift+R)"
+          title="Run LCD screen refresh sweep"
           onClick={(e) => {
             e.stopPropagation();
             onRefreshSweep();

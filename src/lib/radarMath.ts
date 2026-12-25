@@ -476,7 +476,7 @@ function buildProjectedStations(
   const vpMargin = 60;
 
   for (const { id, lat: sLat, lon: sLon, metarId } of RADAR_AIRPORTS) {
-    if (hide?.has(id)) {
+    if (id !== activeId && hide?.has(id)) {
       seenMetarIds.add(metarId);
       seenDisplayIds.add(id);
       continue;

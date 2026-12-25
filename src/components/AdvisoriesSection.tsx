@@ -1,13 +1,22 @@
+import { HOME_AIRPORT, type AirportEntry } from '~/config/station';
 import { getAdvisories } from '~/lib/advisories';
 import type { WeatherCache } from '~/types/weather';
 
 interface AdvisoriesSectionProps {
   data: WeatherCache;
   nowMs: number;
+  activeAirport?: AirportEntry;
 }
 
-export function AdvisoriesSection({ data, nowMs }: AdvisoriesSectionProps) {
-  const { items, unknownFeeds } = getAdvisories(data, nowMs);
+export function AdvisoriesSection({
+  data,
+  nowMs,
+  activeAirport = HOME_AIRPORT,
+}: AdvisoriesSectionProps) {
+  const { items, unknownFeeds } = getAdvisories(data, nowMs, {
+    lat: activeAirport.lat,
+    lon: activeAirport.lon,
+  });
   const hasAny = items.length > 0 || unknownFeeds.length > 0;
   const color = hasAny ? '#f0c675' : '#76ce91';
 

@@ -12,6 +12,7 @@ interface ForecastSectionProps {
   data: WeatherCache;
   nowMs: number;
   anchorNowMs?: number;
+  homeScopedLabel?: string;
 }
 
 function formatForecastCellText(rowLabel: string, text: string): string {
@@ -33,7 +34,12 @@ function forecastCellClass(rowLabel: string, text: string, baseClass?: string): 
   return baseClass || undefined;
 }
 
-export function ForecastSection({ data, nowMs, anchorNowMs = nowMs }: ForecastSectionProps) {
+export function ForecastSection({
+  data,
+  nowMs,
+  anchorNowMs = nowMs,
+  homeScopedLabel,
+}: ForecastSectionProps) {
   const startHourMs = nextWholeHourMs(anchorNowMs);
   const gridEntry = data.grid;
 
@@ -55,7 +61,7 @@ export function ForecastSection({ data, nowMs, anchorNowMs = nowMs }: ForecastSe
 
   return (
     <section>
-      <h2>Next 6 hours · NWS forecast</h2>
+      <h2>Next 6 hours · NWS forecast{homeScopedLabel ? ` (${homeScopedLabel})` : ''}</h2>
       {!rows || !headerRow ? (
         <p>{!data.grid?.fetched && !data.grid?.error ? 'Loading forecast…' : 'Forecast unavailable'}</p>
       ) : (

@@ -1,4 +1,5 @@
 import { Tile } from '~/components/Tile';
+import { HOME_AIRPORT, type AirportEntry } from '~/config/station';
 import {
   classifyWindSeverity,
   computeRunwayCards,
@@ -20,6 +21,7 @@ interface TopMetricsGridProps {
   metar: MetarObservation | null;
   reports: MetarObservation[];
   nowMs: number;
+  activeAirport?: AirportEntry;
 }
 
 function toFahrenheitLabel(c: number | null | undefined): string | undefined {
@@ -49,7 +51,12 @@ function RunwayArrow({ dir }: { dir: 'up' | 'down' | 'left' | 'right' }) {
   );
 }
 
-export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
+export function TopMetricsGrid({
+  metar,
+  reports: _reports,
+  nowMs,
+  activeAirport = HOME_AIRPORT,
+}: TopMetricsGridProps) {
   const clouds = parseClouds(metar);
   const { layers, ceiling, clear, status } = clouds;
   const wxTile = resolveWeatherTile(metar, clouds, nowMs);
@@ -86,15 +93,19 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
       : 'inHg'
     : 'Observation unavailable';
 
-  const da = densityAltitude(metar);
+  const da = densityAltitude(metar, activeAirport.elevFt ?? null);
   const daSub = metar
     ? num(da)
       ? 'MSL'
-      : 'Density alt unavailable'
+      : num(activeAirport.elevFt)
+        ? 'Density alt unavailable'
+        : 'Field elev unavailable'
     : 'Observation unavailable';
 
   const windReadout = formatWindReadout(metar);
-  const { cards, calmOrVariable } = computeRunwayCards(metar);
+  const runways = activeAirport.runways ?? [];
+  const hasRunways = runways.length >= 2;
+  const { cards, calmOrVariable } = computeRunwayCards(metar, runways);
   const favoredRwy = cards.find((c) => c.favored || c.preferred)?.rwy ?? null;
   const rwyCard = cards.find((c) => c.rwy === favoredRwy) ?? cards[0];
   const maxCross =
@@ -111,7 +122,17 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
   });
   const wc = windSeverityArrowColor(windSeverity);
   const readoutColor = windSeverityReadoutColor(windSeverity);
-  const solarEvents = getSolarTimes(nowMs);
+  const solarEvents = getSolarTimes(
+    nowMs,
+    0,
+    activeAirport.lat,
+    activeAirport.lon,
+    activeAirport.timeZone
+  );
+  const rwy0 = runways[0];
+  const rwy1 = runways[1];
+  const rwyRotation = rwy0 ? ((rwy0.headingTrue - 180) % 360) : 0;
+  const preferredRwyNum = runways.find((r) => r.preferredCalm)?.rwy;
   const sunriseTs = solarEvents[1]?.timestampMs;
   const sunsetTs = solarEvents[2]?.timestampMs;
   const daylightMin =
@@ -210,28 +231,30 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
                   W
                 </text>
               </g>
-              <g transform="rotate(2 60 60)">
-                <rect x="52" y="29" width="16" height="62" rx="2" fill="#213863" stroke="#6f8ec2" />
-                {favoredRwy === 18 && <rect x="52.5" y="29.5" width="15" height="2.2" rx="1" fill="#00c853" />}
-                {favoredRwy === 36 && <rect x="52.5" y="88.3" width="15" height="2.2" rx="1" fill="#00c853" />}
-                <path d="M60 45V75" stroke="rgba(220, 234, 246, 0.55)" strokeWidth="1.2" strokeDasharray="4 4" />
-                <g fontSize="10.5" fontWeight="bold" textAnchor="middle">
-                  <text
-                    x="60"
-                    y="40.5"
-                    fill={favoredRwy === 18 ? '#ffffff' : favoredRwy === 36 ? '#7f99b0' : '#d8e6f3'}
-                  >
-                    18
-                  </text>
-                  <text
-                    x="60"
-                    y="87"
-                    fill={favoredRwy === 36 ? '#ffffff' : favoredRwy === 18 ? '#7f99b0' : '#d8e6f3'}
-                  >
-                    36
-                  </text>
+              {hasRunways && rwy0 && rwy1 && (
+                <g transform={`rotate(${rwyRotation} 60 60)`}>
+                  <rect x="52" y="29" width="16" height="62" rx="2" fill="#213863" stroke="#6f8ec2" />
+                  {favoredRwy === rwy0.rwy && <rect x="52.5" y="29.5" width="15" height="2.2" rx="1" fill="#00c853" />}
+                  {favoredRwy === rwy1.rwy && <rect x="52.5" y="88.3" width="15" height="2.2" rx="1" fill="#00c853" />}
+                  <path d="M60 45V75" stroke="rgba(220, 234, 246, 0.55)" strokeWidth="1.2" strokeDasharray="4 4" />
+                  <g fontSize="10.5" fontWeight="bold" textAnchor="middle">
+                    <text
+                      x="60"
+                      y="40.5"
+                      fill={favoredRwy === rwy0.rwy ? '#ffffff' : favoredRwy === rwy1.rwy ? '#7f99b0' : '#d8e6f3'}
+                    >
+                      {rwy0.rwy}
+                    </text>
+                    <text
+                      x="60"
+                      y="87"
+                      fill={favoredRwy === rwy1.rwy ? '#ffffff' : favoredRwy === rwy0.rwy ? '#7f99b0' : '#d8e6f3'}
+                    >
+                      {rwy1.rwy}
+                    </text>
+                  </g>
                 </g>
-              </g>
+              )}
               {num(metar?.wdir) && (metar?.wspd ?? 0) > 0 ? (
                 <g
                   transform={`rotate(${metar!.wdir} 60 60)`}
@@ -253,51 +276,62 @@ export function TopMetricsGrid({ metar, reports, nowMs }: TopMetricsGridProps) {
           </div>
 
           <div className="windcards">
-            {cards.map((card) => {
-              const isFavored = Boolean(card.favored || card.preferred);
-              const crossText = fmtKtRange(card.crosswindKt, card.gustCrosswindKt);
-              const headText = fmtKtRange(card.headwindKt, card.gustHeadwindKt);
-              const hasCross = (card.crosswindKt ?? 0) > 0 || (card.gustCrosswindKt ?? 0) > 0;
-              return (
-                <div className="windcard" key={card.rwy}>
-                  <div className="rwy-head">
-                    <b>{card.label}</b>
-                    {isFavored && (
-                      <span className="rwy-badge">{card.preferred ? 'Preferred' : 'Best Wind'}</span>
-                    )}
-                  </div>
-                  {card.statusOnly ? (
-                    <div className="rwy-status">{card.statusOnly}</div>
-                  ) : (
-                    <div className="rwy-metrics">
-                      <span
-                        className="rwy-metric rwy-cross"
-                        style={{
-                          color: windReadoutColor(
-                            Math.max(card.crosswindKt ?? 0, card.gustCrosswindKt ?? 0)
-                          ),
-                        }}
-                      >
-                        {hasCross && (
-                          <RunwayArrow dir={card.crosswindFromRight ? 'left' : 'right'} />
+            {hasRunways ? (
+              <>
+                {cards.map((card) => {
+                  const isFavored = Boolean(card.favored || card.preferred);
+                  const crossText = fmtKtRange(card.crosswindKt, card.gustCrosswindKt);
+                  const headText = fmtKtRange(card.headwindKt, card.gustHeadwindKt);
+                  const hasCross = (card.crosswindKt ?? 0) > 0 || (card.gustCrosswindKt ?? 0) > 0;
+                  return (
+                    <div className="windcard" key={card.rwy}>
+                      <div className="rwy-head">
+                        <b>{card.label}</b>
+                        {isFavored && (
+                          <span className="rwy-badge">{card.preferred ? 'Preferred' : 'Best Wind'}</span>
                         )}
-                        <span>{crossText}</span>
-                      </span>
-                      <span className={`rwy-metric ${card.tailwind ? 'rwy-tail' : 'rwy-headwind'}`}>
-                        <RunwayArrow dir={card.tailwind ? 'up' : 'down'} />
-                        <span>{headText}</span>
-                      </span>
+                      </div>
+                      {card.statusOnly ? (
+                        <div className="rwy-status">{card.statusOnly}</div>
+                      ) : (
+                        <div className="rwy-metrics">
+                          <span
+                            className="rwy-metric rwy-cross"
+                            style={{
+                              color: windReadoutColor(
+                                Math.max(card.crosswindKt ?? 0, card.gustCrosswindKt ?? 0)
+                              ),
+                            }}
+                          >
+                            {hasCross && (
+                              <RunwayArrow dir={card.crosswindFromRight ? 'left' : 'right'} />
+                            )}
+                            <span>{crossText}</span>
+                          </span>
+                          <span className={`rwy-metric ${card.tailwind ? 'rwy-tail' : 'rwy-headwind'}`}>
+                            <RunwayArrow dir={card.tailwind ? 'up' : 'down'} />
+                            <span>{headText}</span>
+                          </span>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              );
-            })}
-            {calmOrVariable && (
-              <small className="windnote">
-                18 is preferred in calm winds.
-                <br />
-                Check for traffic in the pattern.
-              </small>
+                  );
+                })}
+                {calmOrVariable && preferredRwyNum !== undefined && (
+                  <small className="windnote">
+                    {preferredRwyNum} is preferred in calm winds.
+                    <br />
+                    Check for traffic in the pattern.
+                  </small>
+                )}
+              </>
+            ) : (
+              <div className="windcard windcard-empty">
+                <div className="rwy-status">Runway data unavailable</div>
+                <small className="windnote">
+                  Showing wind from {metar?.icaoId ?? activeAirport.id} (true).
+                </small>
+              </div>
             )}
           </div>
         </div>

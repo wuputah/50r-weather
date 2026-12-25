@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useServerFn } from '@tanstack/react-start';
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { AdvisoriesSection } from '~/components/AdvisoriesSection';
 import { ForecastSection } from '~/components/ForecastSection';
 import { HeaderBar } from '~/components/HeaderBar';
@@ -9,12 +9,20 @@ import { RawReportsSection } from '~/components/RawReportsSection';
 import { StatusBanner } from '~/components/StatusBanner';
 import { TopMetricsGrid } from '~/components/TopMetricsGrid';
 import { WindsAloftSection } from '~/components/WindsAloftSection';
+import { HOME_AIRPORT, type AirportEntry } from '~/config/station';
 import { useBurnIn } from '~/hooks/useBurnIn';
 import { useClientWeather } from '~/hooks/useClientWeather';
-import { selectPrimaryMetar } from '~/lib/aviation';
+import {
+  buildAirportIndex,
+  hasFullMetarObs,
+  isHomeAirport,
+  mergeMetarObservationsByKey,
+  resolveActiveMetar,
+} from '~/lib/airportSearch';
 import { getMockWeather } from '~/lib/mock';
+import { fresh } from '~/lib/time';
 import { getWeatherSnapshot } from '~/server/weather.functions';
-import type { CacheEntry, WeatherCache } from '~/types/weather';
+import type { CacheEntry, MetarObservation, WeatherCache } from '~/types/weather';
 
 const RADAR_EXPAND_TIMEOUT_MS = 5 * 60 * 1000;
 const WEATHER_POLL_INTERVAL_MS = 30 * 1000;
@@ -27,6 +35,20 @@ const WEATHER_FETCH_URL = WEATHER_URL || (API_BASE ? `${API_BASE}/api/weather` :
 const METAR_CONUS_URL =
   (import.meta.env.VITE_METAR_CONUS_URL || '').trim() ||
   (API_BASE ? `${API_BASE}/api/metars-conus` : '/api/metars-conus');
+const AIRPORTS_INDEX_URL =
+  (import.meta.env.VITE_AIRPORTS_INDEX_URL || '').trim() ||
+  (API_BASE ? `${API_BASE}/api/airports-index` : '/api/airports-index');
+const METAR_DETAIL_URL =
+  (import.meta.env.VITE_METAR_DETAIL_URL || '').trim() ||
+  (API_BASE ? `${API_BASE}/api/metar` : '/api/metar');
+const VALID_ICAO_RE = /^[A-Z0-9]{4}$/;
+
+interface RemoteMetarCache {
+  icaoId: string;
+  data: MetarObservation[];
+  fetched: number;
+  error?: string;
+}
 
 function mergeCacheEntry<T>(
   prev: CacheEntry<T> | undefined,
@@ -92,13 +114,47 @@ function DashboardPage() {
   const [nowMs, setNowMs] = useState<number>(initial.nowMs);
   const [clockNowMs, setClockNowMs] = useState<number>(initial.nowMs);
   const [expanded, setExpanded] = useState(false);
+  const [activeAirport, setActiveAirport] = useState<AirportEntry>(HOME_AIRPORT);
+  const [extraAirports, setExtraAirports] = useState<AirportEntry[]>([]);
+  const [loadingAirportsIndex, setLoadingAirportsIndex] = useState(false);
+  const [remoteMetarCache, setRemoteMetarCache] = useState<RemoteMetarCache | null>(null);
+  const [loadingRemoteMetar, setLoadingRemoteMetar] = useState(false);
+  const [searchResetSignal, setSearchResetSignal] = useState(0);
 
   const burnIn = useBurnIn();
   const nextWeatherFetchAtMsRef = useRef(0);
   const nextConusFetchAtMsRef = useRef(0);
+  const airportsIndexRequestedRef = useRef(false);
   const mockData = getMockWeather(mock, nowMs);
   const isMock = Boolean(mockData);
   const hasLocalMetar = Boolean(serverCache.metar?.data);
+  const isHome = isHomeAirport(activeAirport);
+
+  const loadAirportsIndex = useCallback(() => {
+    if (airportsIndexRequestedRef.current) return;
+    airportsIndexRequestedRef.current = true;
+    setLoadingAirportsIndex(true);
+    void (async () => {
+      try {
+        const res = await fetch(AIRPORTS_INDEX_URL, { headers: { Accept: 'application/json' } });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = (await res.json()) as { airports?: AirportEntry[] } | AirportEntry[];
+        const list = Array.isArray(payload)
+          ? payload
+          : Array.isArray(payload?.airports)
+            ? payload.airports
+            : [];
+        if (list.length > 0) {
+          setExtraAirports(list);
+        }
+      } catch {
+        // Allow retry on next focus if the request failed transiently
+        airportsIndexRequestedRef.current = false;
+      } finally {
+        setLoadingAirportsIndex(false);
+      }
+    })();
+  }, []);
 
   const handleClientUpdate = useCallback((updatedMs: number) => {
     setNowMs(updatedMs);
@@ -378,6 +434,36 @@ function DashboardPage() {
     };
   }, [expanded]);
 
+  // Lazily warm the static US airport directory on idle after initial local weather renders
+  useEffect(() => {
+    if (burnIn.sleepActive || !hasLocalMetar) return;
+    if (airportsIndexRequestedRef.current) return;
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let idleId: number | null = null;
+    if (typeof requestIdleCallback === 'function') {
+      idleId = requestIdleCallback(
+        () => {
+          idleId = null;
+          loadAirportsIndex();
+        },
+        { timeout: 5_000 }
+      );
+    } else {
+      timer = setTimeout(() => {
+        timer = null;
+        loadAirportsIndex();
+      }, 2_500);
+    }
+
+    return () => {
+      if (timer) clearTimeout(timer);
+      if (idleId !== null && typeof cancelIdleCallback === 'function') {
+        cancelIdleCallback(idleId);
+      }
+    };
+  }, [burnIn.sleepActive, hasLocalMetar, loadAirportsIndex]);
+
   const handleToggleExpand = useCallback(() => {
     setExpanded((prev) => !prev);
   }, []);
@@ -386,13 +472,154 @@ function DashboardPage() {
     setExpanded(false);
   }, []);
 
-  const liveCache: WeatherCache = {
-    ...serverCache,
-    ...clientCache,
-  };
+  const handleSelectAirport = useCallback((airport: AirportEntry) => {
+    setActiveAirport(airport);
+    setRemoteMetarCache(null);
+  }, []);
+
+  const handleResetToHome = useCallback(() => {
+    setActiveAirport(HOME_AIRPORT);
+    setRemoteMetarCache(null);
+    setLoadingRemoteMetar(false);
+    setSearchResetSignal((s) => s + 1);
+  }, []);
+
+  const liveCache: WeatherCache = useMemo(
+    () => ({
+      ...serverCache,
+      ...clientCache,
+    }),
+    [serverCache, clientCache]
+  );
   const activeData = mockData || liveCache;
-  const { metar, reports } = selectPrimaryMetar(activeData, nowMs);
+
+  const localReports = useMemo(() => fresh(activeData, 'metar', 10800, nowMs) || [], [activeData, nowMs]);
+  const conusReports = useMemo(
+    () => (isMock ? [] : fresh(activeData, 'metarConus', 10800, nowMs) || []),
+    [activeData, isMock, nowMs]
+  );
+
+  const airportIndex = useMemo(
+    () => buildAirportIndex(localReports, conusReports, extraAirports),
+    [localReports, conusReports, extraAirports]
+  );
+
+  const metarByIcao = useMemo(() => {
+    const map = new Map<string, MetarObservation>();
+    const combined = mergeMetarObservationsByKey(localReports, conusReports, remoteMetarCache?.data);
+    for (const obs of combined) {
+      const key = obs.icaoId.toUpperCase();
+      const prev = map.get(key);
+      if (!prev || obs.obsTime > prev.obsTime || (obs.obsTime === prev.obsTime && hasFullMetarObs(obs) && !hasFullMetarObs(prev))) {
+        map.set(key, obs);
+      }
+    }
+    return map;
+  }, [localReports, conusReports, remoteMetarCache]);
+
+  const mergedReports = useMemo(
+    () => mergeMetarObservationsByKey(localReports, conusReports, remoteMetarCache?.data),
+    [localReports, conusReports, remoteMetarCache]
+  );
+
+  const resolvedMetar = useMemo(
+    () => resolveActiveMetar(activeAirport, mergedReports, nowMs / 1000),
+    [activeAirport, mergedReports, nowMs]
+  );
+
+  const metar = resolvedMetar?.metar ?? null;
+  const targetRemoteIcao = useMemo(() => {
+    if (isMock || isHome) return null;
+    const candidate = (
+      resolvedMetar?.metar.icaoId ||
+      activeAirport.icaoId ||
+      (activeAirport.faaId && activeAirport.faaId.length === 3 ? `K${activeAirport.faaId}` : '') ||
+      activeAirport.id
+    )
+      .trim()
+      .toUpperCase();
+    if (!VALID_ICAO_RE.test(candidate)) return null;
+    const alreadyFull = localReports.some(
+      (obs) => obs.icaoId.toUpperCase() === candidate && hasFullMetarObs(obs)
+    );
+    return alreadyFull ? null : candidate;
+  }, [isMock, isHome, resolvedMetar, activeAirport, localReports]);
+
+  // Fetch full METAR observation (with 3-hour trend history) on demand for stations outside local 150 NM cache
+  useEffect(() => {
+    if (!targetRemoteIcao || burnIn.sleepActive) {
+      setLoadingRemoteMetar(false);
+      return;
+    }
+
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
+
+    const pollRemote = async () => {
+      if (!active) return;
+      controller?.abort();
+      const ac = new AbortController();
+      controller = ac;
+      setLoadingRemoteMetar(true);
+      let nextDelayMs = WORKER_WEATHER_TTL_MS;
+      try {
+        const res = await fetch(`${METAR_DETAIL_URL}?id=${encodeURIComponent(targetRemoteIcao)}`, {
+          headers: { Accept: 'application/json' },
+          signal: ac.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = (await res.json()) as {
+          icaoId?: string;
+          fetched?: number;
+          data?: MetarObservation[];
+        };
+        if (active && Array.isArray(payload.data)) {
+          setRemoteMetarCache({
+            icaoId: targetRemoteIcao,
+            data: payload.data,
+            fetched:
+              typeof payload.fetched === 'number' && payload.fetched > 0
+                ? payload.fetched
+                : Date.now() / 1000,
+          });
+          setNowMs(Date.now());
+        }
+      } catch (err) {
+        if (!active || ac.signal.aborted) return;
+        nextDelayMs = WEATHER_POLL_INTERVAL_MS;
+        const message = err instanceof Error ? err.message : String(err);
+        setRemoteMetarCache((prev) =>
+          prev?.icaoId === targetRemoteIcao
+            ? { ...prev, error: message }
+            : { icaoId: targetRemoteIcao, data: [], fetched: 0, error: message }
+        );
+      } finally {
+        if (active) setLoadingRemoteMetar(false);
+      }
+
+      if (active && !ac.signal.aborted) {
+        timer = setTimeout(() => {
+          void pollRemote();
+        }, nextDelayMs);
+      }
+    };
+
+    void pollRemote();
+
+    return () => {
+      active = false;
+      controller?.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [targetRemoteIcao, burnIn.sleepActive]);
+
+  const metarFetchedSec =
+    targetRemoteIcao && remoteMetarCache?.icaoId === targetRemoteIcao && remoteMetarCache.fetched > 0
+      ? remoteMetarCache.fetched
+      : activeData.metar?.fetched;
   const forecastAnchorMs = Math.floor(clockNowMs / 3600000) * 3600000;
+  const homeScopeLabel = isHome ? undefined : HOME_AIRPORT.id;
 
   return (
     <>
@@ -407,29 +634,71 @@ function DashboardPage() {
       >
         <HeaderBar
           clockNowMs={clockNowMs}
+          activeAirport={activeAirport}
+          airports={airportIndex}
+          metarByIcao={metarByIcao}
+          isLoadingIndex={loadingAirportsIndex}
+          searchResetSignal={searchResetSignal}
+          onFocusSearch={loadAirportsIndex}
+          onSelectAirport={handleSelectAirport}
+          onResetAirport={handleResetToHome}
           onRefreshSweep={burnIn.triggerManualSweep}
           onSleepScreen={burnIn.triggerManualSleep}
         />
         <main id="main">
-          <StatusBanner metar={metar} data={activeData} nowMs={nowMs} />
-          <TopMetricsGrid metar={metar} reports={reports} nowMs={nowMs} />
+          <StatusBanner
+            metar={metar}
+            data={activeData}
+            nowMs={nowMs}
+            activeAirport={activeAirport}
+            distanceNm={resolvedMetar?.distanceNm ?? null}
+            isBorrowed={resolvedMetar?.isBorrowed ?? false}
+            metarFetchedSec={metarFetchedSec}
+            loadingRemote={loadingRemoteMetar}
+          />
+          <TopMetricsGrid
+            metar={metar}
+            reports={mergedReports}
+            nowMs={nowMs}
+            activeAirport={activeAirport}
+          />
           <div className="dashboard">
             <div className="leftstack">
-              <ForecastSection data={activeData} nowMs={nowMs} anchorNowMs={forecastAnchorMs} />
-              <AdvisoriesSection data={activeData} nowMs={nowMs} />
+              <ForecastSection
+                data={activeData}
+                nowMs={nowMs}
+                anchorNowMs={forecastAnchorMs}
+                homeScopedLabel={homeScopeLabel}
+              />
+              <AdvisoriesSection
+                data={activeData}
+                nowMs={nowMs}
+                activeAirport={activeAirport}
+              />
               <div className="bottomreports">
-                <WindsAloftSection data={activeData} nowMs={nowMs} />
-                <RawReportsSection metar={metar} data={activeData} nowMs={nowMs} />
+                <WindsAloftSection
+                  data={activeData}
+                  nowMs={nowMs}
+                  homeScopedLabel={homeScopeLabel}
+                />
+                <RawReportsSection
+                  metar={metar}
+                  data={activeData}
+                  nowMs={nowMs}
+                  activeAirport={activeAirport}
+                />
               </div>
             </div>
             <RadarPanel
               data={activeData}
               nowMs={nowMs}
+              activeAirport={activeAirport}
               mock={mock}
               sleepActive={burnIn.sleepActive}
               expanded={expanded}
               onToggleExpand={handleToggleExpand}
               onCollapse={handleCollapse}
+              onIdleReset={handleResetToHome}
             />
           </div>
         </main>
