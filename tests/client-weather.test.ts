@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CLIENT_FEEDS, fetchClientFeed } from '~/lib/clientWeather';
+import {
+  CLIENT_FEEDS,
+  buildGridPointsUrl,
+  coordsCacheKey,
+  fetchClientFeed,
+  isClientEntryFresh,
+} from '~/lib/clientWeather';
 import { AVIATION_FEEDS, mergeMetarObservations } from '~/server/weatherCache';
 
 describe('server vs client feed split', () => {
@@ -60,6 +66,62 @@ describe('fetchClientFeed', () => {
     );
 
     await expect(fetchClientFeed('aloft', new AbortController().signal, mockFetch)).rejects.toThrow('HTTP 502');
+  });
+
+  it('parameterizes NWS grid URL by coordinates, rounds to 4 decimals, and caches by rounded key', async () => {
+    expect(buildGridPointsUrl(32.8998123, -97.0403456)).toBe(
+      'https://api.weather.gov/points/32.8998,-97.0403'
+    );
+    expect(coordsCacheKey({ lat: 32.8998123, lon: -97.0403456 })).toBe('32.900,-97.040');
+
+    const nowMs = 1_798_240_000_000;
+    expect(isClientEntryFresh(undefined, nowMs, 900_000)).toBe(false);
+    expect(isClientEntryFresh({ fetched: 0, error: 'HTTP 404' }, nowMs, 900_000)).toBe(false);
+    expect(
+      isClientEntryFresh({ data: { properties: {} }, fetched: nowMs / 1000 - 300 }, nowMs, 900_000)
+    ).toBe(true);
+    expect(
+      isClientEntryFresh({ data: { properties: {} }, fetched: nowMs / 1000 - 901 }, nowMs, 900_000)
+    ).toBe(false);
+
+    const mockFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ properties: { forecastGridData: 'https://api.weather.gov/gridpoints/FWD/79,108' } }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ properties: { temperature: { values: [] } } }), { status: 200 })
+      );
+
+    await fetchClientFeed('grid', new AbortController().signal, mockFetch, {
+      lat: 32.8998123,
+      lon: -97.0403456,
+    });
+    expect(mockFetch.mock.calls[0]?.[0]).toBe('https://api.weather.gov/points/32.8998,-97.0403');
+    expect(mockFetch.mock.calls[1]?.[0]).toBe('https://api.weather.gov/gridpoints/FWD/79,108');
+  });
+
+  it('rejects cleanly on NWS 404 and respects AbortController cancellation', async () => {
+    const notFoundFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response('Not Found', { status: 404, statusText: 'Not Found' }));
+    await expect(
+      fetchClientFeed('grid', new AbortController().signal, notFoundFetch, { lat: 51.47, lon: -0.45 })
+    ).rejects.toThrow('HTTP 404');
+
+    const ac = new AbortController();
+    const abortingFetch = vi.fn<typeof fetch>().mockImplementation(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        })
+    );
+    const pending = fetchClientFeed('grid', ac.signal, abortingFetch, { lat: 32.9, lon: -97.0 });
+    ac.abort();
+    await expect(pending).rejects.toThrow();
   });
 });
 

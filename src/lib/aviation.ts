@@ -487,18 +487,18 @@ export interface ForecastColumn {
 
 export function forecastBestRunway(
   windDirTrue: number | null | undefined,
-  windKt: number | null | undefined
+  windKt: number | null | undefined,
+  runways: readonly AirportRunwayEnd[] = RUNWAY_ENDS
 ): string {
+  if (!runways.length) return '—';
   if (windKt === 0) return 'Calm';
   if (!num(windKt) || !num(windDirTrue)) return '—';
-  const hw18 = Math.round(
-    windKt * Math.cos(((windDirTrue - RUNWAY_ENDS[0].headingTrue) * Math.PI) / 180)
-  );
-  if (hw18 >= 2) return String(RUNWAY_ENDS[0].rwy);
-  const hw36 = Math.round(
-    windKt * Math.cos(((windDirTrue - RUNWAY_ENDS[1].headingTrue) * Math.PI) / 180)
-  );
-  if (hw36 >= 2) return String(RUNWAY_ENDS[1].rwy);
+  for (const r of runways) {
+    const hw = Math.round(
+      windKt * Math.cos(((windDirTrue - r.headingTrue) * Math.PI) / 180)
+    );
+    if (hw >= 2) return String(r.rwy);
+  }
   return 'Neither';
 }
 
@@ -506,7 +506,8 @@ export function loadForecastColumns(
   data: WeatherCache,
   nowMs = Date.now(),
   hours = FORECAST_LOAD_HOURS,
-  anchorMs = nowMs
+  anchorMs = nowMs,
+  runways: readonly AirportRunwayEnd[] = RUNWAY_ENDS
 ): ForecastColumn[] | null {
   const g = fresh(data, 'grid', 3600, nowMs)?.properties;
   if (!g) return null;
@@ -565,7 +566,7 @@ export function loadForecastColumns(
         { text: num(vs) ? vs.toFixed(1) : '—', className: vc },
         { text: windDir },
         { text: windSpeed },
-        { text: forecastBestRunway(num(dir) ? dir : null, windKt) },
+        { text: forecastBestRunway(num(dir) ? dir : null, windKt, runways) },
         { text: fmt(pop, '%'), className: num(pop) && pop >= 40 ? 'precip' : '' },
         { text: fmt(th, '%'), className: num(th) && th >= 20 ? 'thunder' : '' },
         { text: fmt(temp, '°C') },
@@ -577,7 +578,8 @@ export function loadForecastColumns(
 export function forecastRowsFromColumns(
   columns: ForecastColumn[] | null,
   startHourMs: number,
-  displayHours = FORECAST_DISPLAY_HOURS
+  displayHours = FORECAST_DISPLAY_HOURS,
+  showBestRunway = true
 ): ForecastRow[] | null {
   if (!columns || !columns.length) return null;
   const startIdx = columns.findIndex((col) => col.timestampMs >= startHourMs);
@@ -586,22 +588,22 @@ export function forecastRowsFromColumns(
   if (visible.length < displayHours) return null;
 
   const zoneLabel = [...new Set(visible.map((col) => col.zoneAbbr))].join('/');
-  const labels = [
-    zoneLabel,
-    'Category',
-    'Ceiling AGL',
-    'Visibility SM',
-    'Wind dir (true)',
-    'Wind speed (kt)',
-    'Best runway',
-    'Precip %',
-    'Thunder %',
-    'Temp °C',
+  const rowSpecs: Array<{ label: string; cellIdx: number }> = [
+    { label: zoneLabel, cellIdx: 0 },
+    { label: 'Category', cellIdx: 1 },
+    { label: 'Ceiling AGL', cellIdx: 2 },
+    { label: 'Visibility SM', cellIdx: 3 },
+    { label: 'Wind dir (true)', cellIdx: 4 },
+    { label: 'Wind speed (kt)', cellIdx: 5 },
+    ...(showBestRunway ? [{ label: 'Best runway', cellIdx: 6 }] : []),
+    { label: 'Precip %', cellIdx: 7 },
+    { label: 'Thunder %', cellIdx: 8 },
+    { label: 'Temp °C', cellIdx: 9 },
   ];
 
-  return labels.map((label, j) => ({
+  return rowSpecs.map(({ label, cellIdx }) => ({
     label,
-    cells: visible.map((col) => col.cells[j]),
+    cells: visible.map((col) => col.cells[cellIdx]),
   }));
 }
 

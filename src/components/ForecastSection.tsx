@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { HOME_AIRPORT, type AirportEntry } from '~/config/station';
 import {
   FORECAST_DISPLAY_HOURS,
   FORECAST_LOAD_HOURS,
@@ -12,7 +13,7 @@ interface ForecastSectionProps {
   data: WeatherCache;
   nowMs: number;
   anchorNowMs?: number;
-  homeScopedLabel?: string;
+  activeAirport?: AirportEntry;
 }
 
 function formatForecastCellText(rowLabel: string, text: string): string {
@@ -38,30 +39,37 @@ export function ForecastSection({
   data,
   nowMs,
   anchorNowMs = nowMs,
-  homeScopedLabel,
+  activeAirport = HOME_AIRPORT,
 }: ForecastSectionProps) {
   const startHourMs = nextWholeHourMs(anchorNowMs);
   const gridEntry = data.grid;
+  const runways = activeAirport.runways ?? [];
+  const showBestRunway = runways.length > 0;
 
   // Load 7 hours ahead so top-of-hour rollover already has the next 6th column buffered.
   const loadedColumns = useMemo(
-    () => loadForecastColumns(data, nowMs, FORECAST_LOAD_HOURS, nowMs),
-    [data, gridEntry, nowMs]
+    () => loadForecastColumns(data, nowMs, FORECAST_LOAD_HOURS, nowMs, runways),
+    [data, gridEntry, nowMs, runways]
   );
 
   const rows = useMemo(() => {
-    const fromBuffer = forecastRowsFromColumns(loadedColumns, startHourMs, FORECAST_DISPLAY_HOURS);
+    const fromBuffer = forecastRowsFromColumns(
+      loadedColumns,
+      startHourMs,
+      FORECAST_DISPLAY_HOURS,
+      showBestRunway
+    );
     if (fromBuffer) return fromBuffer;
-    const fallbackCols = loadForecastColumns(data, nowMs, FORECAST_DISPLAY_HOURS, anchorNowMs);
-    return forecastRowsFromColumns(fallbackCols, startHourMs, FORECAST_DISPLAY_HOURS);
-  }, [loadedColumns, startHourMs, data, nowMs, anchorNowMs]);
+    const fallbackCols = loadForecastColumns(data, nowMs, FORECAST_DISPLAY_HOURS, anchorNowMs, runways);
+    return forecastRowsFromColumns(fallbackCols, startHourMs, FORECAST_DISPLAY_HOURS, showBestRunway);
+  }, [loadedColumns, startHourMs, data, nowMs, anchorNowMs, runways, showBestRunway]);
 
   const headerRow = rows?.[0];
   const bodyRows = rows?.slice(1) ?? [];
 
   return (
     <section>
-      <h2>Next 6 hours · NWS forecast{homeScopedLabel ? ` (${homeScopedLabel})` : ''}</h2>
+      <h2>Next 6 hours · NWS forecast</h2>
       {!rows || !headerRow ? (
         <p>{!data.grid?.fetched && !data.grid?.error ? 'Loading forecast…' : 'Forecast unavailable'}</p>
       ) : (

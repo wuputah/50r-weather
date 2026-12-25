@@ -129,6 +129,10 @@ function DashboardPage() {
   const isMock = Boolean(mockData);
   const hasLocalMetar = Boolean(serverCache.metar?.data);
   const isHome = isHomeAirport(activeAirport);
+  const activeGridCoords = useMemo(
+    () => ({ lat: activeAirport.lat, lon: activeAirport.lon }),
+    [activeAirport.lat, activeAirport.lon]
+  );
 
   const loadAirportsIndex = useCallback(() => {
     if (airportsIndexRequestedRef.current) return;
@@ -160,7 +164,7 @@ function DashboardPage() {
     setNowMs(updatedMs);
   }, []);
 
-  const clientCache = useClientWeather(isMock, handleClientUpdate);
+  const clientCache = useClientWeather(isMock, handleClientUpdate, activeGridCoords);
 
   // Live 1-second clock
   useEffect(() => {
@@ -668,7 +672,7 @@ function DashboardPage() {
                 data={activeData}
                 nowMs={nowMs}
                 anchorNowMs={forecastAnchorMs}
-                homeScopedLabel={homeScopeLabel}
+                activeAirport={activeAirport}
               />
               <AdvisoriesSection
                 data={activeData}

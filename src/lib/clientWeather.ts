@@ -1,8 +1,13 @@
 import { ALOFT_PRESSURE_LEVELS, FIELD_LAT, FIELD_LON } from '~/config/station';
-import type { AloftData, NwsGridData, RadarMetaData, WeatherCache } from '~/types/weather';
+import type { AloftData, CacheEntry, NwsGridData, RadarMetaData, WeatherCache } from '~/types/weather';
 
 export type ClientFeedKey = 'grid' | 'radar' | 'aloft';
 export type ClientWeatherCache = Pick<WeatherCache, ClientFeedKey>;
+
+export interface ClientCoords {
+  lat: number;
+  lon: number;
+}
 
 export interface ClientFeedSpec {
   url: string;
@@ -10,12 +15,31 @@ export interface ClientFeedSpec {
   timeoutMs: number;
 }
 
+export function coordsCacheKey(coords: ClientCoords): string {
+  return `${coords.lat.toFixed(3)},${coords.lon.toFixed(3)}`;
+}
+
+export function buildGridPointsUrl(lat = FIELD_LAT, lon = FIELD_LON): string {
+  const latParam = Number(lat.toFixed(4));
+  const lonParam = Number(lon.toFixed(4));
+  return `https://api.weather.gov/points/${latParam},${lonParam}`;
+}
+
+export function isClientEntryFresh<T>(
+  entry: CacheEntry<T> | undefined,
+  nowMs: number,
+  maxAgeMs: number
+): boolean {
+  if (!entry || entry.data === undefined || !entry.fetched) return false;
+  return nowMs - entry.fetched * 1000 < maxAgeMs;
+}
+
 const ALOFT_VARS = ['wind_speed', 'wind_direction', 'geopotential_height', 'temperature'] as const;
 const ALOFT_HOURLY = ALOFT_PRESSURE_LEVELS.flatMap((h) => ALOFT_VARS.map((v) => `${v}_${h}hPa`)).join(',');
 
 export const CLIENT_FEEDS: Record<ClientFeedKey, ClientFeedSpec> = {
   grid: {
-    url: `https://api.weather.gov/points/${FIELD_LAT},${FIELD_LON}`,
+    url: buildGridPointsUrl(FIELD_LAT, FIELD_LON),
     intervalMs: 900_000,
     timeoutMs: 20_000,
   },
@@ -65,7 +89,8 @@ async function fetchJsonWithTimeout(
 export async function fetchClientFeed(
   key: 'grid',
   signal: AbortSignal,
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch,
+  coords?: ClientCoords
 ): Promise<NwsGridData>;
 export async function fetchClientFeed(
   key: 'radar',
@@ -80,15 +105,18 @@ export async function fetchClientFeed(
 export async function fetchClientFeed(
   key: ClientFeedKey,
   signal: AbortSignal,
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch,
+  coords?: ClientCoords
 ): Promise<NwsGridData | RadarMetaData | AloftData>;
 export async function fetchClientFeed(
   key: ClientFeedKey,
   signal: AbortSignal,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  coords?: ClientCoords
 ): Promise<NwsGridData | RadarMetaData | AloftData> {
   const spec = CLIENT_FEEDS[key];
-  const data = await fetchJsonWithTimeout(spec.url, 'application/json', spec.timeoutMs, signal, fetchImpl);
+  const url = key === 'grid' && coords ? buildGridPointsUrl(coords.lat, coords.lon) : spec.url;
+  const data = await fetchJsonWithTimeout(url, 'application/json', spec.timeoutMs, signal, fetchImpl);
 
   if (key === 'grid') {
     const gridUrl = (data as { properties?: { forecastGridData?: string } })?.properties?.forecastGridData;
