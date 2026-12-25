@@ -94,11 +94,13 @@ interface RadarPanelProps {
   data: WeatherCache;
   nowMs: number;
   activeAirport?: AirportEntry;
+  airports?: readonly AirportEntry[];
   mock?: string;
   sleepActive: boolean;
   expanded: boolean;
   onToggleExpand: () => void;
   onCollapse: () => void;
+  onSelectAirport?: (airport: AirportEntry) => void;
   onIdleReset?: () => void;
 }
 
@@ -137,11 +139,13 @@ export function RadarPanel({
   data,
   nowMs,
   activeAirport = HOME_AIRPORT,
+  airports = [],
   mock,
   sleepActive,
   expanded,
   onToggleExpand,
   onCollapse,
+  onSelectAirport,
   onIdleReset,
 }: RadarPanelProps) {
   const [awcMode, setAwcMode] = useState(false);
@@ -223,6 +227,12 @@ export function RadarPanel({
 
   const onIdleResetRef = useRef(onIdleReset);
   onIdleResetRef.current = onIdleReset;
+
+  const onSelectAirportRef = useRef(onSelectAirport);
+  onSelectAirportRef.current = onSelectAirport;
+
+  const airportsRef = useRef(airports);
+  airportsRef.current = airports;
 
   const cameraRef = useRef<CameraState>({
     lat: activeAirport.lat,
@@ -1336,6 +1346,34 @@ export function RadarPanel({
           updateHoveredHit(null);
           setSelectedTfr(null);
           setSelectedSigmet(hit.sigmet);
+        } else if (hit?.kind === 'station' && onSelectAirportRef.current) {
+          pinnedHitRef.current = false;
+          updateHoveredHit(null);
+          const s = hit.s;
+          const hitId = s.id.trim().toUpperCase();
+          const hitIcao = s.m?.icaoId?.trim().toUpperCase() || '';
+          const matched = airportsRef.current.find(
+            (a) =>
+              a.id.toUpperCase() === hitId ||
+              (hitIcao && a.icaoId?.toUpperCase() === hitIcao) ||
+              (a.faaId?.toUpperCase() === hitId)
+          );
+          const fallback: AirportEntry | null =
+            !matched && s.m && typeof s.m.lat === 'number' && typeof s.m.lon === 'number'
+              ? {
+                  id: hitIcao || hitId,
+                  ...(hitIcao ? { icaoId: hitIcao } : {}),
+                  name: s.m.name?.trim() || hitIcao || hitId,
+                  lat: s.m.lat,
+                  lon: s.m.lon,
+                  hasMetar: true,
+                  ...(typeof s.m.priority === 'number' ? { priority: s.m.priority } : {}),
+                }
+              : null;
+          const target = matched ?? fallback;
+          if (target && target.id.toUpperCase() !== activeAirportRef.current.id.toUpperCase()) {
+            onSelectAirportRef.current(target);
+          }
         } else {
           pinnedHitRef.current = e.pointerType !== 'mouse' && Boolean(hit);
           rb.style.cursor = hit ? 'pointer' : '';

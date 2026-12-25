@@ -707,11 +707,13 @@ function DashboardPage() {
               data={activeData}
               nowMs={nowMs}
               activeAirport={activeAirport}
+              airports={airportIndex}
               mock={mock}
               sleepActive={burnIn.sleepActive}
               expanded={expanded}
               onToggleExpand={handleToggleExpand}
               onCollapse={handleCollapse}
+              onSelectAirport={handleSelectAirport}
               onIdleReset={handleResetToHome}
             />
           </div>
