@@ -1,19 +1,34 @@
 import { LOCAL_TIMEZONE } from '~/config/station';
 import type { WeatherCache } from '~/types/weather';
 
-const tzFmt = new Intl.DateTimeFormat('en-US', {
-  timeZone: LOCAL_TIMEZONE,
-  timeZoneName: 'short',
-});
+const tzFmtCache = new Map<string, Intl.DateTimeFormat>();
+const localTimeFmtCache = new Map<string, Intl.DateTimeFormat>();
+const headerClockFmtCache = new Map<string, Intl.DateTimeFormat>();
 
-const localTimeFmt = new Intl.DateTimeFormat('en-US', {
-  timeZone: LOCAL_TIMEZONE,
+function getFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  timeZone: string,
+  options: Intl.DateTimeFormatOptions
+): Intl.DateTimeFormat {
+  const existing = cache.get(timeZone);
+  if (existing) return existing;
+  try {
+    const fmt = new Intl.DateTimeFormat('en-US', { ...options, timeZone });
+    cache.set(timeZone, fmt);
+    return fmt;
+  } catch {
+    const fallback = cache.get(LOCAL_TIMEZONE) ?? new Intl.DateTimeFormat('en-US', { ...options, timeZone: LOCAL_TIMEZONE });
+    cache.set(LOCAL_TIMEZONE, fallback);
+    return fallback;
+  }
+}
+
+const tzFmt = getFormatter(tzFmtCache, LOCAL_TIMEZONE, { timeZoneName: 'short' });
+const localTimeFmt = getFormatter(localTimeFmtCache, LOCAL_TIMEZONE, {
   hour: 'numeric',
   minute: '2-digit',
 });
-
-const headerClockFmt = new Intl.DateTimeFormat('en-US', {
-  timeZone: LOCAL_TIMEZONE,
+const headerClockFmt = getFormatter(headerClockFmtCache, LOCAL_TIMEZONE, {
   weekday: 'short',
   month: 'short',
   day: 'numeric',
@@ -35,27 +50,48 @@ export function fmt(x: unknown, unit = ''): string {
   return num(x) ? `${Math.round(x)}${unit}` : '—';
 }
 
-export function tzAbbr(t: number | Date = Date.now()): 'CST' | 'CDT' {
+export function tzAbbr(t: number | Date = Date.now(), timeZone = LOCAL_TIMEZONE): string {
+  const formatter =
+    timeZone === LOCAL_TIMEZONE
+      ? tzFmt
+      : getFormatter(tzFmtCache, timeZone, { timeZoneName: 'short' });
   const name =
-    tzFmt.formatToParts(t instanceof Date ? t : new Date(t)).find((p) => p.type === 'timeZoneName')?.value || '';
-  if (name === 'CST' || name === 'CDT') return name;
-  return name.includes('-5') ? 'CDT' : 'CST';
+    formatter.formatToParts(t instanceof Date ? t : new Date(t)).find((p) => p.type === 'timeZoneName')?.value || '';
+  if (name) return name;
+  return 'CST';
 }
 
-export function localTime(t: number | Date): string {
-  return localTimeFmt.format(t instanceof Date ? t : new Date(t));
+export function localTime(t: number | Date, timeZone = LOCAL_TIMEZONE): string {
+  const formatter =
+    timeZone === LOCAL_TIMEZONE
+      ? localTimeFmt
+      : getFormatter(localTimeFmtCache, timeZone, { hour: 'numeric', minute: '2-digit' });
+  return formatter.format(t instanceof Date ? t : new Date(t));
 }
 
-export function formatHeaderClockParts(nowMs: number): { local: string; zulu: string } {
+export function formatHeaderClockParts(
+  nowMs: number,
+  timeZone = LOCAL_TIMEZONE
+): { local: string; zulu: string } {
   const now = new Date(nowMs);
+  const formatter =
+    timeZone === LOCAL_TIMEZONE
+      ? headerClockFmt
+      : getFormatter(headerClockFmtCache, timeZone, {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+        });
   return {
-    local: `${headerClockFmt.format(now)} ${tzAbbr(now)}`,
+    local: `${formatter.format(now)} ${tzAbbr(now, timeZone)}`,
     zulu: `${now.toISOString().slice(11, 16).replace(':', '')}Z`,
   };
 }
 
-export function formatHeaderClock(nowMs: number): string {
-  const { local, zulu } = formatHeaderClockParts(nowMs);
+export function formatHeaderClock(nowMs: number, timeZone = LOCAL_TIMEZONE): string {
+  const { local, zulu } = formatHeaderClockParts(nowMs, timeZone);
   return `${local} · ${zulu}`;
 }
 

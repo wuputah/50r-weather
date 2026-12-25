@@ -119,17 +119,20 @@ export async function fetchClientFeed(
   const data = await fetchJsonWithTimeout(url, 'application/json', spec.timeoutMs, signal, fetchImpl);
 
   if (key === 'grid') {
-    const gridUrl = (data as { properties?: { forecastGridData?: string } })?.properties?.forecastGridData;
+    const props = (data as { properties?: { forecastGridData?: string; timeZone?: string } })?.properties;
+    const gridUrl = props?.forecastGridData;
     if (!gridUrl) {
       throw new Error('Missing forecastGridData URL');
     }
-    return (await fetchJsonWithTimeout(
+    const grid = (await fetchJsonWithTimeout(
       gridUrl,
       'application/geo+json',
       25_000,
       signal,
       fetchImpl
     )) as NwsGridData;
+    const timeZone = typeof props?.timeZone === 'string' && props.timeZone.trim() ? props.timeZone.trim() : undefined;
+    return timeZone ? { ...grid, timeZone } : grid;
   }
 
   return data as RadarMetaData | AloftData;

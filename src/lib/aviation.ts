@@ -481,7 +481,7 @@ export interface ForecastRow {
 
 export interface ForecastColumn {
   timestampMs: number;
-  zoneAbbr: 'CST' | 'CDT';
+  zoneAbbr: string;
   cells: ForecastCell[];
 }
 
@@ -507,10 +507,13 @@ export function loadForecastColumns(
   nowMs = Date.now(),
   hours = FORECAST_LOAD_HOURS,
   anchorMs = nowMs,
-  runways: readonly AirportRunwayEnd[] = RUNWAY_ENDS
+  runways: readonly AirportRunwayEnd[] = RUNWAY_ENDS,
+  timeZone?: string
 ): ForecastColumn[] | null {
-  const g = fresh(data, 'grid', 3600, nowMs)?.properties;
+  const gridObj = fresh(data, 'grid', 3600, nowMs);
+  const g = gridObj?.properties;
   if (!g) return null;
+  const zone = timeZone || gridObj?.timeZone || undefined;
 
   const props = g;
   function at(k: keyof NonNullable<typeof props>, t: number): number | null {
@@ -555,9 +558,9 @@ export function loadForecastColumns(
 
     return {
       timestampMs: t,
-      zoneAbbr: tzAbbr(t),
+      zoneAbbr: tzAbbr(t, zone),
       cells: [
-        { text: localTime(t) },
+        { text: localTime(t, zone) },
         { text: fc ? fc.toUpperCase() : '—', className: fc },
         {
           text: noCeiling ? 'None' : num(cf) ? `${Math.round(cf / 100) * 100} ft` : '—',

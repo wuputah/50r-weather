@@ -6,6 +6,7 @@ import type { MetarObservation } from '~/types/weather';
 
 interface HeaderBarProps {
   clockNowMs: number;
+  timeZone?: string;
   activeAirport?: AirportEntry;
   airports?: readonly AirportEntry[];
   metarByIcao?: ReadonlyMap<string, MetarObservation>;
@@ -42,6 +43,7 @@ const EMPTY_METAR_MAP = new Map<string, MetarObservation>();
 
 export function HeaderBar({
   clockNowMs,
+  timeZone,
   activeAirport = HOME_AIRPORT,
   airports = [],
   metarByIcao = EMPTY_METAR_MAP,
@@ -53,7 +55,7 @@ export function HeaderBar({
   onRefreshSweep,
   onSleepScreen,
 }: HeaderBarProps) {
-  const { local, zulu } = formatHeaderClockParts(clockNowMs);
+  const { local, zulu } = formatHeaderClockParts(clockNowMs, timeZone ?? activeAirport.timeZone);
 
   return (
     <header>

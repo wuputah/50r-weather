@@ -32,6 +32,7 @@ export interface NwsSeriesValue {
 }
 
 export interface NwsGridData {
+  timeZone?: string;
   properties?: {
     ceilingHeight?: { values?: NwsSeriesValue[] };
     visibility?: { values?: NwsSeriesValue[] };

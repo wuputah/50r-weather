@@ -88,7 +88,12 @@ describe('fetchClientFeed', () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
         new Response(
-          JSON.stringify({ properties: { forecastGridData: 'https://api.weather.gov/gridpoints/FWD/79,108' } }),
+          JSON.stringify({
+            properties: {
+              forecastGridData: 'https://api.weather.gov/gridpoints/FWD/79,108',
+              timeZone: 'America/Chicago',
+            },
+          }),
           { status: 200 }
         )
       )
@@ -96,12 +101,13 @@ describe('fetchClientFeed', () => {
         new Response(JSON.stringify({ properties: { temperature: { values: [] } } }), { status: 200 })
       );
 
-    await fetchClientFeed('grid', new AbortController().signal, mockFetch, {
+    const grid = await fetchClientFeed('grid', new AbortController().signal, mockFetch, {
       lat: 32.8998123,
       lon: -97.0403456,
     });
     expect(mockFetch.mock.calls[0]?.[0]).toBe('https://api.weather.gov/points/32.8998,-97.0403');
     expect(mockFetch.mock.calls[1]?.[0]).toBe('https://api.weather.gov/gridpoints/FWD/79,108');
+    expect(grid.timeZone).toBe('America/Chicago');
   });
 
   it('rejects cleanly on NWS 404 and respects AbortController cancellation', async () => {

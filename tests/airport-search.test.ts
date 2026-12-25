@@ -18,6 +18,7 @@ import {
   projectViewport,
 } from '~/lib/radarMath';
 import { getSolarTimes } from '~/lib/solar';
+import { formatHeaderClockParts } from '~/lib/time';
 import type { MetarObservation, WeatherCache } from '~/types/weather';
 
 const NOW_MS = Date.parse('2026-12-25T23:00:00Z');
@@ -275,6 +276,9 @@ describe('parameterized aviation, advisories, and solar helpers', () => {
     const lax = getSolarTimes(NOW_MS, 0, 33.9416, -118.4085, 'America/Los_Angeles');
     expect(lax[1].timestampMs).toBeGreaterThan(aus[1].timestampMs);
     expect(lax[1].timeFormatted).not.toBe(aus[1].timeFormatted);
+
+    expect(formatHeaderClockParts(NOW_MS, 'America/Chicago').local).toContain('CST');
+    expect(formatHeaderClockParts(NOW_MS, 'America/Los_Angeles').local).toContain('PST');
   });
 });
 

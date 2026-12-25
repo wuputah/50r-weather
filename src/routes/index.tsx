@@ -624,6 +624,14 @@ function DashboardPage() {
       : activeData.metar?.fetched;
   const forecastAnchorMs = Math.floor(clockNowMs / 3600000) * 3600000;
   const homeScopeLabel = isHome ? undefined : HOME_AIRPORT.id;
+  const activeTimeZone = activeAirport.timeZone || activeData.grid?.data?.timeZone;
+  const activeAirportWithZone = useMemo(
+    () =>
+      activeTimeZone && activeTimeZone !== activeAirport.timeZone
+        ? { ...activeAirport, timeZone: activeTimeZone }
+        : activeAirport,
+    [activeAirport, activeTimeZone]
+  );
 
   return (
     <>
@@ -638,7 +646,8 @@ function DashboardPage() {
       >
         <HeaderBar
           clockNowMs={clockNowMs}
-          activeAirport={activeAirport}
+          timeZone={activeTimeZone}
+          activeAirport={activeAirportWithZone}
           airports={airportIndex}
           metarByIcao={metarByIcao}
           isLoadingIndex={loadingAirportsIndex}
@@ -654,7 +663,7 @@ function DashboardPage() {
             metar={metar}
             data={activeData}
             nowMs={nowMs}
-            activeAirport={activeAirport}
+            activeAirport={activeAirportWithZone}
             distanceNm={resolvedMetar?.distanceNm ?? null}
             isBorrowed={resolvedMetar?.isBorrowed ?? false}
             metarFetchedSec={metarFetchedSec}
@@ -664,7 +673,7 @@ function DashboardPage() {
             metar={metar}
             reports={mergedReports}
             nowMs={nowMs}
-            activeAirport={activeAirport}
+            activeAirport={activeAirportWithZone}
           />
           <div className="dashboard">
             <div className="leftstack">
@@ -672,7 +681,8 @@ function DashboardPage() {
                 data={activeData}
                 nowMs={nowMs}
                 anchorNowMs={forecastAnchorMs}
-                activeAirport={activeAirport}
+                activeAirport={activeAirportWithZone}
+                timeZone={activeTimeZone}
               />
               <AdvisoriesSection
                 data={activeData}

@@ -14,6 +14,7 @@ interface ForecastSectionProps {
   nowMs: number;
   anchorNowMs?: number;
   activeAirport?: AirportEntry;
+  timeZone?: string;
 }
 
 function formatForecastCellText(rowLabel: string, text: string): string {
@@ -40,16 +41,18 @@ export function ForecastSection({
   nowMs,
   anchorNowMs = nowMs,
   activeAirport = HOME_AIRPORT,
+  timeZone,
 }: ForecastSectionProps) {
   const startHourMs = nextWholeHourMs(anchorNowMs);
   const gridEntry = data.grid;
   const runways = activeAirport.runways ?? [];
   const showBestRunway = runways.length > 0;
+  const effectiveZone = timeZone ?? activeAirport.timeZone;
 
   // Load 7 hours ahead so top-of-hour rollover already has the next 6th column buffered.
   const loadedColumns = useMemo(
-    () => loadForecastColumns(data, nowMs, FORECAST_LOAD_HOURS, nowMs, runways),
-    [data, gridEntry, nowMs, runways]
+    () => loadForecastColumns(data, nowMs, FORECAST_LOAD_HOURS, nowMs, runways, effectiveZone),
+    [data, gridEntry, nowMs, runways, effectiveZone]
   );
 
   const rows = useMemo(() => {
@@ -60,9 +63,16 @@ export function ForecastSection({
       showBestRunway
     );
     if (fromBuffer) return fromBuffer;
-    const fallbackCols = loadForecastColumns(data, nowMs, FORECAST_DISPLAY_HOURS, anchorNowMs, runways);
+    const fallbackCols = loadForecastColumns(
+      data,
+      nowMs,
+      FORECAST_DISPLAY_HOURS,
+      anchorNowMs,
+      runways,
+      effectiveZone
+    );
     return forecastRowsFromColumns(fallbackCols, startHourMs, FORECAST_DISPLAY_HOURS, showBestRunway);
-  }, [loadedColumns, startHourMs, data, nowMs, anchorNowMs, runways, showBestRunway]);
+  }, [loadedColumns, startHourMs, data, nowMs, anchorNowMs, runways, showBestRunway, effectiveZone]);
 
   const headerRow = rows?.[0];
   const bodyRows = rows?.slice(1) ?? [];
