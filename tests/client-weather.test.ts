@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   CLIENT_FEEDS,
+  buildAloftUrl,
   buildGridPointsUrl,
   coordsCacheKey,
   fetchClientFeed,
@@ -126,6 +127,34 @@ describe('fetchClientFeed', () => {
         })
     );
     const pending = fetchClientFeed('grid', ac.signal, abortingFetch, { lat: 32.9, lon: -97.0 });
+    ac.abort();
+    await expect(pending).rejects.toThrow();
+  });
+
+  it('parameterizes Open-Meteo aloft URL by coordinates and respects cancellation', async () => {
+    const denUrl = buildAloftUrl(39.856123, -104.673789);
+    expect(denUrl).toContain('latitude=39.8561&longitude=-104.6738');
+    expect(denUrl).toContain('models=gfs_seamless');
+    expect(denUrl).toContain('wind_speed_unit=kn');
+
+    const mockFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ hourly: { time: ['2026-12-25T23:00'] } }), { status: 200 })
+    );
+    const aloft = await fetchClientFeed('aloft', new AbortController().signal, mockFetch, {
+      lat: 39.856123,
+      lon: -104.673789,
+    });
+    expect(mockFetch.mock.calls[0]?.[0]).toBe(denUrl);
+    expect(aloft.hourly?.time).toEqual(['2026-12-25T23:00']);
+
+    const ac = new AbortController();
+    const abortingFetch = vi.fn<typeof fetch>().mockImplementation(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        })
+    );
+    const pending = fetchClientFeed('aloft', ac.signal, abortingFetch, { lat: 39.86, lon: -104.67 });
     ac.abort();
     await expect(pending).rejects.toThrow();
   });

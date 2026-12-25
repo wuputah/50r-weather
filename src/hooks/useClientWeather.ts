@@ -9,79 +9,67 @@ import {
   type ClientCoords,
   type ClientWeatherCache,
 } from '~/lib/clientWeather';
-import type { CacheEntry, NwsGridData } from '~/types/weather';
-
-type StaticClientFeedKey = 'radar' | 'aloft';
+import type { AloftData, CacheEntry, NwsGridData, RadarMetaData } from '~/types/weather';
 
 const DEFAULT_COORDS: ClientCoords = { lat: FIELD_LAT, lon: FIELD_LON };
 
 export function useClientWeather(
   disabled: boolean,
   onUpdate?: (nowMs: number) => void,
-  gridCoords: ClientCoords = DEFAULT_COORDS
+  coords: ClientCoords = DEFAULT_COORDS
 ): ClientWeatherCache {
-  const [staticCache, setStaticCache] = useState<Pick<ClientWeatherCache, StaticClientFeedKey>>({});
+  const [radarEntry, setRadarEntry] = useState<CacheEntry<RadarMetaData> | undefined>(undefined);
   const [gridByKey, setGridByKey] = useState<Record<string, CacheEntry<NwsGridData>>>({});
-  const gridByKeyRef = useRef<Record<string, CacheEntry<NwsGridData>>>({});
+  const [aloftByKey, setAloftByKey] = useState<Record<string, CacheEntry<AloftData>>>({});
+
+  const gridByKeyRef = useRef(gridByKey);
   gridByKeyRef.current = gridByKey;
+  const aloftByKeyRef = useRef(aloftByKey);
+  aloftByKeyRef.current = aloftByKey;
 
-  const gridLat = gridCoords.lat;
-  const gridLon = gridCoords.lon;
-  const gridKey = coordsCacheKey({ lat: gridLat, lon: gridLon });
+  const lat = coords.lat;
+  const lon = coords.lon;
+  const key = coordsCacheKey({ lat, lon });
 
-  // Radar & winds aloft stay independent so switching airports does not re-fetch radar metadata
+  // Radar metadata stays global so switching airports never interrupts or re-fetches it
   useEffect(() => {
     if (disabled) return;
 
     const controller = new AbortController();
-    const timers = new Map<StaticClientFeedKey, ReturnType<typeof setTimeout>>();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const spec = CLIENT_FEEDS.radar;
 
-    const poll = async (key: StaticClientFeedKey) => {
+    const pollRadar = async () => {
       if (controller.signal.aborted) return;
 
-      let nextDelay = CLIENT_FEEDS[key].intervalMs;
+      let nextDelay = spec.intervalMs;
       try {
-        const data = await fetchClientFeed(key, controller.signal);
+        const data = await fetchClientFeed('radar', controller.signal);
         if (controller.signal.aborted) return;
         const nowMs = Date.now();
-        setStaticCache((prev) => ({
-          ...prev,
-          [key]: { data, fetched: nowMs / 1000 },
-        }));
+        setRadarEntry({ data, fetched: nowMs / 1000 });
         onUpdate?.(nowMs);
       } catch (err) {
         if (controller.signal.aborted) return;
         const message = err instanceof Error ? err.message : String(err);
         nextDelay = CLIENT_ERROR_RETRY_MS;
-        setStaticCache((prev) => {
-          const existing = prev[key];
-          return {
-            ...prev,
-            [key]: existing ? { ...existing, error: message } : { error: message, fetched: 0 },
-          };
-        });
+        setRadarEntry((existing) =>
+          existing ? { ...existing, error: message } : { error: message, fetched: 0 }
+        );
       }
 
       if (!controller.signal.aborted) {
-        timers.set(
-          key,
-          setTimeout(() => {
-            void poll(key);
-          }, nextDelay)
-        );
+        timer = setTimeout(() => {
+          void pollRadar();
+        }, nextDelay);
       }
     };
 
-    for (const key of ['radar', 'aloft'] as const) {
-      void poll(key);
-    }
+    void pollRadar();
 
     return () => {
       controller.abort();
-      for (const timer of timers.values()) {
-        clearTimeout(timer);
-      }
-      timers.clear();
+      if (timer) clearTimeout(timer);
     };
   }, [disabled, onUpdate]);
 
@@ -107,15 +95,12 @@ export function useClientWeather(
 
       let nextDelay = spec.intervalMs;
       try {
-        const data = await fetchClientFeed('grid', controller.signal, fetch, {
-          lat: gridLat,
-          lon: gridLon,
-        });
+        const data = await fetchClientFeed('grid', controller.signal, fetch, { lat, lon });
         if (controller.signal.aborted) return;
         const nowMs = Date.now();
         setGridByKey((prev) => ({
           ...prev,
-          [gridKey]: { data, fetched: nowMs / 1000 },
+          [key]: { data, fetched: nowMs / 1000 },
         }));
         onUpdate?.(nowMs);
       } catch (err) {
@@ -124,10 +109,10 @@ export function useClientWeather(
         // Out-of-coverage / 404 responses shouldn't be retried aggressively every 30s
         nextDelay = /\bHTTP 404\b/.test(message) ? spec.intervalMs : CLIENT_ERROR_RETRY_MS;
         setGridByKey((prev) => {
-          const existing = prev[gridKey];
+          const existing = prev[key];
           return {
             ...prev,
-            [gridKey]: existing ? { ...existing, error: message } : { error: message, fetched: 0 },
+            [key]: existing ? { ...existing, error: message } : { error: message, fetched: 0 },
           };
         });
       }
@@ -135,7 +120,7 @@ export function useClientWeather(
       scheduleNext(nextDelay);
     };
 
-    const existing = gridByKeyRef.current[gridKey];
+    const existing = gridByKeyRef.current[key];
     const nowMs = Date.now();
     if (isClientEntryFresh(existing, nowMs, spec.intervalMs)) {
       const ageMs = Math.max(0, nowMs - existing.fetched * 1000);
@@ -148,14 +133,77 @@ export function useClientWeather(
       controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [disabled, gridKey, gridLat, gridLon, onUpdate]);
+  }, [disabled, key, lat, lon, onUpdate]);
 
-  const activeGrid = gridByKey[gridKey];
+  // Coordinate-keyed Open-Meteo winds aloft (cancels in-flight fetch on switch, keeps previous entries cached)
+  useEffect(() => {
+    if (disabled) return;
+
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const spec = CLIENT_FEEDS.aloft;
+
+    const scheduleNext = (delayMs: number) => {
+      if (controller.signal.aborted) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void pollAloft();
+      }, delayMs);
+    };
+
+    const pollAloft = async () => {
+      if (controller.signal.aborted) return;
+
+      let nextDelay = spec.intervalMs;
+      try {
+        const data = await fetchClientFeed('aloft', controller.signal, fetch, { lat, lon });
+        if (controller.signal.aborted) return;
+        const nowMs = Date.now();
+        setAloftByKey((prev) => ({
+          ...prev,
+          [key]: { data, fetched: nowMs / 1000 },
+        }));
+        onUpdate?.(nowMs);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        const message = err instanceof Error ? err.message : String(err);
+        nextDelay = CLIENT_ERROR_RETRY_MS;
+        setAloftByKey((prev) => {
+          const existing = prev[key];
+          return {
+            ...prev,
+            [key]: existing ? { ...existing, error: message } : { error: message, fetched: 0 },
+          };
+        });
+      }
+
+      scheduleNext(nextDelay);
+    };
+
+    const existing = aloftByKeyRef.current[key];
+    const nowMs = Date.now();
+    if (isClientEntryFresh(existing, nowMs, spec.intervalMs)) {
+      const ageMs = Math.max(0, nowMs - existing.fetched * 1000);
+      scheduleNext(Math.max(1_000, spec.intervalMs - ageMs));
+    } else {
+      void pollAloft();
+    }
+
+    return () => {
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [disabled, key, lat, lon, onUpdate]);
+
+  const activeGrid = gridByKey[key];
+  const activeAloft = aloftByKey[key];
   return useMemo(
     () => ({
-      ...staticCache,
+      ...(radarEntry ? { radar: radarEntry } : {}),
       ...(activeGrid ? { grid: activeGrid } : {}),
+      ...(activeAloft ? { aloft: activeAloft } : {}),
     }),
-    [staticCache, activeGrid]
+    [radarEntry, activeGrid, activeAloft]
   );
 }

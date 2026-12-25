@@ -37,6 +37,15 @@ export function isClientEntryFresh<T>(
 const ALOFT_VARS = ['wind_speed', 'wind_direction', 'geopotential_height', 'temperature'] as const;
 const ALOFT_HOURLY = ALOFT_PRESSURE_LEVELS.flatMap((h) => ALOFT_VARS.map((v) => `${v}_${h}hPa`)).join(',');
 
+export function buildAloftUrl(lat = FIELD_LAT, lon = FIELD_LON): string {
+  const latParam = Number(lat.toFixed(4));
+  const lonParam = Number(lon.toFixed(4));
+  return (
+    `https://api.open-meteo.com/v1/forecast?latitude=${latParam}&longitude=${lonParam}` +
+    `&models=gfs_seamless&wind_speed_unit=kn&forecast_hours=3&past_hours=1&hourly=${ALOFT_HOURLY}`
+  );
+}
+
 export const CLIENT_FEEDS: Record<ClientFeedKey, ClientFeedSpec> = {
   grid: {
     url: buildGridPointsUrl(FIELD_LAT, FIELD_LON),
@@ -49,9 +58,7 @@ export const CLIENT_FEEDS: Record<ClientFeedKey, ClientFeedSpec> = {
     timeoutMs: 20_000,
   },
   aloft: {
-    url:
-      `https://api.open-meteo.com/v1/forecast?latitude=${FIELD_LAT}&longitude=${FIELD_LON}` +
-      `&models=gfs_seamless&wind_speed_unit=kn&forecast_hours=3&past_hours=1&hourly=${ALOFT_HOURLY}`,
+    url: buildAloftUrl(FIELD_LAT, FIELD_LON),
     intervalMs: 1_800_000,
     timeoutMs: 20_000,
   },
@@ -100,7 +107,8 @@ export async function fetchClientFeed(
 export async function fetchClientFeed(
   key: 'aloft',
   signal: AbortSignal,
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch,
+  coords?: ClientCoords
 ): Promise<AloftData>;
 export async function fetchClientFeed(
   key: ClientFeedKey,
@@ -115,7 +123,12 @@ export async function fetchClientFeed(
   coords?: ClientCoords
 ): Promise<NwsGridData | RadarMetaData | AloftData> {
   const spec = CLIENT_FEEDS[key];
-  const url = key === 'grid' && coords ? buildGridPointsUrl(coords.lat, coords.lon) : spec.url;
+  const url =
+    key === 'grid' && coords
+      ? buildGridPointsUrl(coords.lat, coords.lon)
+      : key === 'aloft' && coords
+        ? buildAloftUrl(coords.lat, coords.lon)
+        : spec.url;
   const data = await fetchJsonWithTimeout(url, 'application/json', spec.timeoutMs, signal, fetchImpl);
 
   if (key === 'grid') {

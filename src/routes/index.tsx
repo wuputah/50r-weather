@@ -623,7 +623,6 @@ function DashboardPage() {
       ? remoteMetarCache.fetched
       : activeData.metar?.fetched;
   const forecastAnchorMs = Math.floor(clockNowMs / 3600000) * 3600000;
-  const homeScopeLabel = isHome ? undefined : HOME_AIRPORT.id;
   const activeTimeZone = activeAirport.timeZone || activeData.grid?.data?.timeZone;
   const activeAirportWithZone = useMemo(
     () =>
@@ -693,7 +692,6 @@ function DashboardPage() {
                 <WindsAloftSection
                   data={activeData}
                   nowMs={nowMs}
-                  homeScopedLabel={homeScopeLabel}
                 />
                 <RawReportsSection
                   metar={metar}

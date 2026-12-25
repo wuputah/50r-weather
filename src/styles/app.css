@@ -1022,6 +1022,51 @@ header:hover #controls,
   font-weight: 700;
 }
 
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton-bar {
+  display: inline-block;
+  vertical-align: middle;
+  height: .82em;
+  width: 62%;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    rgba(122, 162, 232, 0.08) 25%,
+    rgba(122, 162, 232, 0.22) 50%,
+    rgba(122, 162, 232, 0.08) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.5s ease-in-out infinite;
+}
+
+.skeleton-sm {
+  width: 48%;
+}
+
+.skeleton-md {
+  width: 66%;
+}
+
+.skeleton-pill {
+  height: 1.05em;
+  width: 58%;
+  border-radius: 999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-bar {
+    animation: none;
+  }
+}
+
 .forecast .vfr,
 .reportbox .vfr,
 .tipmetar .vfr {
