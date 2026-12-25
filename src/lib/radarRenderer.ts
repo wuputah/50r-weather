@@ -1,5 +1,5 @@
 import usStateBorders from '~/assets/us-state-borders.json';
-import { NO_METAR_AIRPORT_NAMES, RADAR_AIRPORTS } from '~/config/station';
+import { HOME_AIRPORT, NO_METAR_AIRPORT_NAMES, type AirportEntry } from '~/config/station';
 import {
   chooseTileZoom,
   computeRadarVectorScale,
@@ -297,6 +297,8 @@ export interface DrawRadarSceneParams {
   trafficEnabled?: boolean;
   trafficFilter?: TrafficFilterMode;
   trafficNowMs?: number;
+  activeAirport?: AirportEntry;
+  hideStationIds?: ReadonlySet<string>;
 }
 
 export function drawRadarScene({
@@ -315,7 +317,11 @@ export function drawRadarScene({
   trafficEnabled = false,
   trafficFilter = 'low',
   trafficNowMs = Date.now(),
+  activeAirport,
+  hideStationIds,
 }: DrawRadarSceneParams): void {
+  const ringAnchor = activeAirport ?? HOME_AIRPORT;
+  const activeAirportId = ringAnchor.id;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#172735';
   ctx.fillRect(0, 0, width, height);
@@ -335,11 +341,19 @@ export function drawRadarScene({
     width,
     height,
     data,
-    nowMs
+    nowMs,
+    { activeAirport: ringAnchor, hideStationIds }
   );
   const vectorScale = computeRadarVectorScale(width, height);
   const stationScale = vectorScale * STATION_VECTOR_SCALE;
-  const stations = declutterStations(rawStations, width, height, zoom, vectorScale);
+  const stations = declutterStations(
+    rawStations,
+    width,
+    height,
+    zoom,
+    vectorScale,
+    activeAirportId
+  );
 
   // 0a. Crisp US state borders (above basemap & radar, below advisories/rings/stations)
   drawStateBorders(ctx, world, left, top, width, height, vectorScale);
@@ -360,26 +374,26 @@ export function drawRadarScene({
     Math.max(1.2, 1.4 * vectorScale)
   );
 
-  // 1. 25 / 50 / 100 NM range rings around 50R
-  const home = stations.find((s) => s.id === RADAR_AIRPORTS[0].id);
-  if (home) {
-    ctx.save();
-    ctx.strokeStyle = '#b6cadd88';
-    ctx.lineWidth = Math.max(1, vectorScale * 0.9);
-    ctx.setLineDash([4 * vectorScale, 4 * vectorScale]);
-    for (const nm of RADAR_RANGE_RINGS_NM) {
-      ctx.beginPath();
-      ctx.arc(
-        home.x,
-        home.y,
-        (nm * world) / (21600 * Math.cos((home.lat * Math.PI) / 180)),
-        0,
-        Math.PI * 2
-      );
-      ctx.stroke();
-    }
-    ctx.restore();
+  // 1. 25 / 50 / 100 NM range rings around active airport
+  const ringCenterX = lonToWorldX(ringAnchor.lon, world) - left;
+  const ringCenterY = latToWorldY(ringAnchor.lat, world) - top;
+  const ringCosLat = Math.max(0.1, Math.cos((ringAnchor.lat * Math.PI) / 180));
+  ctx.save();
+  ctx.strokeStyle = '#b6cadd88';
+  ctx.lineWidth = Math.max(1, vectorScale * 0.9);
+  ctx.setLineDash([4 * vectorScale, 4 * vectorScale]);
+  for (const nm of RADAR_RANGE_RINGS_NM) {
+    ctx.beginPath();
+    ctx.arc(
+      ringCenterX,
+      ringCenterY,
+      (nm * world) / (21600 * ringCosLat),
+      0,
+      Math.PI * 2
+    );
+    ctx.stroke();
   }
+  ctx.restore();
 
   ctx.save();
   const stationFont = `bold ${stationLabelFontPx(stationScale)}px sans-serif`;
@@ -389,7 +403,8 @@ export function drawRadarScene({
     width,
     height,
     stationScale,
-    (text) => ctx.measureText(text).width
+    (text) => ctx.measureText(text).width,
+    activeAirportId
   );
   ctx.restore();
 

@@ -2,11 +2,18 @@ import {
   ADSB_STALE_MS,
   FIELD_LAT,
   FIELD_LON,
+  HOME_AIRPORT,
   NO_METAR_AIRPORT_NAMES,
   PRIMARY_METAR_PRIORITY,
   RADAR_AIRPORTS,
   RADAR_METAR_RADIUS_NM,
+  type AirportEntry,
 } from '~/config/station';
+
+export interface RadarAirportViewOptions {
+  activeAirport?: AirportEntry;
+  hideStationIds?: ReadonlySet<string>;
+}
 import { getActiveSigmets, getActiveTfrs, type ActiveSigmet, type ActiveTfr } from '~/lib/advisories';
 import { flightCat } from '~/lib/aviation';
 import { fresh, num } from '~/lib/time';
@@ -429,8 +436,13 @@ function buildProjectedStations(
   top: number,
   data: WeatherCache,
   nowMs: number,
-  viewport?: { width: number; height: number }
+  viewport?: { width: number; height: number },
+  options?: RadarAirportViewOptions
 ): ProjectedStation[] {
+  const active = options?.activeAirport ?? HOME_AIRPORT;
+  const activeId = active.id.trim().toUpperCase();
+  const activeIcao = (active.icaoId || active.id).trim().toUpperCase();
+  const hide = options?.hideStationIds;
   const localMetars = fresh(data, 'metar', 1800, nowMs) || [];
   const conusMetars = fresh(data, 'metarConus', 1800, nowMs) || [];
   const hasConus = conusMetars.length > 0;
@@ -464,6 +476,11 @@ function buildProjectedStations(
   const vpMargin = 60;
 
   for (const { id, lat: sLat, lon: sLon, metarId } of RADAR_AIRPORTS) {
+    if (hide?.has(id)) {
+      seenMetarIds.add(metarId);
+      seenDisplayIds.add(id);
+      continue;
+    }
     seenMetarIds.add(metarId);
     seenDisplayIds.add(id);
     const x = lonToWorldX(sLon, world) - left;
@@ -474,11 +491,27 @@ function buildProjectedStations(
     stations.push({ id, lat: sLat, x, y, m, cat, color });
   }
 
+  if (!seenDisplayIds.has(activeId) && !hide?.has(activeId)) {
+    const activeFaaK =
+      active.faaId && active.faaId.trim().length === 3 ? `K${active.faaId.trim().toUpperCase()}` : '';
+    const m = latestByIcao.get(activeIcao) ?? (activeFaaK ? latestByIcao.get(activeFaaK) : undefined);
+    if (m) {
+      seenMetarIds.add(m.icaoId.trim().toUpperCase());
+    }
+    seenMetarIds.add(activeIcao);
+    seenDisplayIds.add(activeId);
+    const x = lonToWorldX(active.lon, world) - left;
+    const y = latToWorldY(active.lat, world) - top;
+    const cat = flightCat(m);
+    const color = !m ? '#ffdc83' : CAT_COLORS[cat] || '#aab5bf';
+    stations.push({ id: activeId, lat: active.lat, x, y, m, cat, color });
+  }
+
   for (const [icaoId, m] of latestByIcao) {
     if (seenMetarIds.has(icaoId)) continue;
     if (!/^[A-Z0-9]{4}$/.test(icaoId)) continue;
     if (!num(m.lat) || !num(m.lon)) continue;
-    if (!hasConus && distanceNm(FIELD_LAT, FIELD_LON, m.lat, m.lon) > RADAR_METAR_RADIUS_NM) {
+    if (!hasConus && distanceNm(active.lat, active.lon, m.lat, m.lon) > RADAR_METAR_RADIUS_NM) {
       continue;
     }
 
@@ -493,7 +526,7 @@ function buildProjectedStations(
     }
 
     const id = formatMetarDisplayId(icaoId);
-    if (seenDisplayIds.has(id)) continue;
+    if (seenDisplayIds.has(id) || hide?.has(id) || hide?.has(icaoId)) continue;
     seenDisplayIds.add(id);
 
     const cat = flightCat(m);
@@ -538,13 +571,17 @@ export function declutterStations(
   viewportW: number,
   viewportH: number,
   zoom: number,
-  vectorScale = 1
+  vectorScale = 1,
+  activeAirportId = HOME_AIRPORT.id
 ): ProjectedStation[] {
   const spacing = minStationDotSpacingPx(zoom, vectorScale);
   const maxPriority = maxAllowedStationPriority(zoom);
   if (stations.length <= 2 || spacing <= 0) return [...stations];
 
   const sorted = [...stations].sort((a, b) => {
+    if (a.id === activeAirportId && b.id !== activeAirportId) return -1;
+    if (b.id === activeAirportId && a.id !== activeAirportId) return 1;
+
     const rankA = STATION_PRIORITY_RANK.get(a.id) ?? 999;
     const rankB = STATION_PRIORITY_RANK.get(b.id) ?? 999;
     if (rankA !== rankB) return rankA - rankB;
@@ -591,8 +628,9 @@ export function declutterStations(
   };
 
   for (const s of sorted) {
+    const isActive = s.id === activeAirportId;
     const isAlwaysKeep =
-      s.id === '50R' || (zoom >= 6.5 && CRITICAL_LOCAL_STATION_SET.has(s.id));
+      isActive || (zoom >= 6.5 && CRITICAL_LOCAL_STATION_SET.has(s.id));
     if (
       !isAlwaysKeep &&
       (s.x < -margin || s.x > viewportW + margin || s.y < -margin || s.y > viewportH + margin)
@@ -602,7 +640,7 @@ export function declutterStations(
 
     if (isAlwaysKeep) {
       if (
-        s.id !== '50R' &&
+        !isActive &&
         (s.x < -margin || s.x > viewportW + margin || s.y < -margin || s.y > viewportH + margin)
       ) {
         continue;
@@ -633,7 +671,8 @@ export function projectViewport(
   viewportW: number,
   viewportH: number,
   data: WeatherCache,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  options?: RadarAirportViewOptions
 ): {
   W: number;
   H: number;
@@ -645,10 +684,18 @@ export function projectViewport(
   const world = 256 * 2 ** zoom;
   const left = lonToWorldX(lon, world) - viewportW / 2;
   const top = latToWorldY(lat, world) - viewportH / 2;
-  const stations = buildProjectedStations(world, left, top, data, nowMs, {
-    width: viewportW,
-    height: viewportH,
-  });
+  const stations = buildProjectedStations(
+    world,
+    left,
+    top,
+    data,
+    nowMs,
+    {
+      width: viewportW,
+      height: viewportH,
+    },
+    options
+  );
   return { W: viewportW, H: viewportH, world, left, top, stations };
 }
 
@@ -1014,7 +1061,8 @@ export function layoutStationLabels(
   viewportW: number,
   viewportH: number,
   scale: number,
-  measureWidth?: (text: string) => number
+  measureWidth?: (text: string) => number,
+  activeAirportId = HOME_AIRPORT.id
 ): StationLabelLayout {
   const occupied: ScreenBox[] = [];
   const labels: PlacedStationLabel[] = [];
@@ -1041,7 +1089,7 @@ export function layoutStationLabels(
     appendStationObstacleBoxes(s, scale, occupied);
   }
 
-  const home = visibleStations.find((s) => s.id === '50R');
+  const home = visibleStations.find((s) => s.id === activeAirportId);
   const refX = home?.x ?? viewportW / 2;
   const refY = home?.y ?? viewportH / 2;
 
@@ -1107,7 +1155,7 @@ export function layoutStationLabels(
     let pickedIdx = placeLabelBox(candidateBoxes, occupied, viewportW, viewportH, 4);
     if (pickedIdx < 0) {
       const homeInBounds =
-        s.id === '50R' &&
+        s.id === activeAirportId &&
         s.x >= 4 &&
         s.x <= viewportW - 4 &&
         s.y >= 4 &&
@@ -1138,7 +1186,8 @@ export function findHoveredStation(
   centerLat: number,
   centerLon: number,
   data: WeatherCache,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  options?: RadarAirportViewOptions
 ): HoveredStationHit | null {
   const rect = rb.getBoundingClientRect();
   if (!rect.width || !rect.height) return null;
@@ -1146,6 +1195,7 @@ export function findHoveredStation(
   const cursorY = clientY - rect.top;
   const vectorScale = computeRadarVectorScale(rect.width, rect.height);
   const stationScale = vectorScale * STATION_VECTOR_SCALE;
+  const activeId = options?.activeAirport?.id ?? HOME_AIRPORT.id;
   const { stations: rawStations } = projectViewport(
     zoom,
     centerLat,
@@ -1153,10 +1203,11 @@ export function findHoveredStation(
     rect.width,
     rect.height,
     data,
-    nowMs
+    nowMs,
+    options
   );
-  const stations = declutterStations(rawStations, rect.width, rect.height, zoom, vectorScale);
-  const layout = layoutStationLabels(stations, rect.width, rect.height, stationScale);
+  const stations = declutterStations(rawStations, rect.width, rect.height, zoom, vectorScale, activeId);
+  const layout = layoutStationLabels(stations, rect.width, rect.height, stationScale, undefined, activeId);
 
   const dotHitRadius = Math.max(16, 12 * vectorScale);
   const labelPad = 4 * vectorScale;
@@ -1202,7 +1253,8 @@ export function findHoveredTarget(
     snapshot: TrafficSnapshot | null;
     filterMode: TrafficFilterMode;
     nowMs: number;
-  }
+  },
+  options?: RadarAirportViewOptions
 ): HoveredRadarHit | null {
   const stationHit = findHoveredStation(
     rb,
@@ -1212,7 +1264,8 @@ export function findHoveredTarget(
     centerLat,
     centerLon,
     data,
-    weatherNowMs
+    weatherNowMs,
+    options
   );
 
   const rect = rb.getBoundingClientRect();

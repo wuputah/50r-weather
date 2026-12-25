@@ -76,9 +76,14 @@ function extractRings(polys: number[][][][]): { rings: Array<Array<[number, numb
   return { rings, hasInvalid };
 }
 
-function isRingsNearField(rings: Array<Array<[number, number]>>, cosLat: number, radiusNm = 50): boolean {
+function isRingsNearField(
+  rings: Array<Array<[number, number]>>,
+  cosLat: number,
+  radiusNm = 50,
+  center: { lat: number; lon: number } = { lat: FIELD_LAT, lon: FIELD_LON }
+): boolean {
   for (const ring of rings) {
-    const pts = ring.map((p) => [(p[0] - FIELD_LON) * 60 * cosLat, (p[1] - FIELD_LAT) * 60]);
+    const pts = ring.map((p) => [(p[0] - center.lon) * 60 * cosLat, (p[1] - center.lat) * 60]);
     let inside = false;
     let dist = Infinity;
     for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
@@ -105,12 +110,16 @@ function parseTfrNotamId(id: unknown, notamKey: unknown): string {
   return 'TFR';
 }
 
-export function getAdvisories(data: WeatherCache, nowMs = Date.now()): AdvisoriesResult {
+export function getAdvisories(
+  data: WeatherCache,
+  nowMs = Date.now(),
+  center: { lat: number; lon: number } = { lat: FIELD_LAT, lon: FIELD_LON }
+): AdvisoriesResult {
   const items: AdvisoryItem[] = [];
   const seen = new Set<string>();
   const unknown: Array<'sigmet' | 'airmet' | 'tfr'> = [];
   const now = nowMs / 1000;
-  const cosLat = Math.cos((FIELD_LAT * Math.PI) / 180);
+  const cosLat = Math.cos((center.lat * Math.PI) / 180);
 
   for (const k of ['sigmet', 'airmet', 'tfr'] as const) {
     const a = fresh(data, k, 900, nowMs);
@@ -139,7 +148,7 @@ export function getAdvisories(data: WeatherCache, nowMs = Date.now()): Advisorie
 
       const { rings, hasInvalid } = extractRings(polys);
       if (hasInvalid) unknown.push(k);
-      if (!rings.length || !isRingsNearField(rings, cosLat, 50)) continue;
+      if (!rings.length || !isRingsNearField(rings, cosLat, 50, center)) continue;
 
       if (k === 'tfr') {
         const notamId = parseTfrNotamId(f.id, r.NOTAM_KEY);

@@ -19,15 +19,45 @@ export interface SolarCountdown {
 
 const SUNSET_WARNING_WINDOW_MS = 45 * 60_000;
 
-const chicagoDateFmt = new Intl.DateTimeFormat('en-CA', {
-  timeZone: LOCAL_TIMEZONE,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
+const dateFmtByZone = new Map<string, Intl.DateTimeFormat>();
+const timeFmtByZone = new Map<string, Intl.DateTimeFormat>();
 
-export function getSolarTimes(nowMs = Date.now(), dayOffset = 0): SolarEvent[] {
-  const parts = chicagoDateFmt.formatToParts(new Date(nowMs));
+function getDateFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = dateFmtByZone.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    dateFmtByZone.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
+function formatTimeInZone(ts: number, timeZone: string): string {
+  if (timeZone === LOCAL_TIMEZONE) return localTime(ts);
+  let fmt = timeFmtByZone.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+    timeFmtByZone.set(timeZone, fmt);
+  }
+  return fmt.format(new Date(ts));
+}
+
+export function getSolarTimes(
+  nowMs = Date.now(),
+  dayOffset = 0,
+  latDeg = FIELD_LAT,
+  lonDeg = FIELD_LON,
+  timeZone = LOCAL_TIMEZONE
+): SolarEvent[] {
+  const parts = getDateFormatter(timeZone).formatToParts(new Date(nowMs));
   const get = (k: string) => Number(parts.find((p) => p.type === k)?.value || 0);
   const day = Date.UTC(get('year'), get('month') - 1, get('day') + dayOffset);
 
@@ -49,18 +79,21 @@ export function getSolarTimes(nowMs = Date.now(), dayOffset = 0): SolarEvent[] {
     0.000907 * Math.sin(2 * g) -
     0.002697 * Math.cos(3 * g) +
     0.00148 * Math.sin(3 * g);
-  const lat = (FIELD_LAT * Math.PI) / 180;
+  const lat = (latDeg * Math.PI) / 180;
 
   const t = [91.033, 96].flatMap((z) => {
-    const ha =
-      (Math.acos(
-        (Math.cos((z * Math.PI) / 180) - Math.sin(lat) * Math.sin(dec)) / (Math.cos(lat) * Math.cos(dec))
-      ) *
-        180) /
-      Math.PI;
+    const cosHa = Math.max(
+      -1,
+      Math.min(
+        1,
+        (Math.cos((z * Math.PI) / 180) - Math.sin(lat) * Math.sin(dec)) /
+          (Math.cos(lat) * Math.cos(dec))
+      )
+    );
+    const ha = (Math.acos(cosHa) * 180) / Math.PI;
     return [
-      day + (720 - 4 * (FIELD_LON + ha) - eq) * 60000,
-      day + (720 - 4 * (FIELD_LON - ha) - eq) * 60000,
+      day + (720 - 4 * (lonDeg + ha) - eq) * 60000,
+      day + (720 - 4 * (lonDeg - ha) - eq) * 60000,
     ];
   });
 
@@ -74,7 +107,7 @@ export function getSolarTimes(nowMs = Date.now(), dayOffset = 0): SolarEvent[] {
   return events.map(([label, ts]) => ({
     label,
     timestampMs: ts,
-    timeFormatted: localTime(ts),
+    timeFormatted: formatTimeInZone(ts, timeZone),
   }));
 }
 
@@ -103,8 +136,13 @@ function buildSolarCountdown(
   };
 }
 
-export function getSolarCountdown(nowMs = Date.now()): SolarCountdown {
-  const [dawn, sunrise, sunset, dusk] = getSolarTimes(nowMs, 0);
+export function getSolarCountdown(
+  nowMs = Date.now(),
+  latDeg = FIELD_LAT,
+  lonDeg = FIELD_LON,
+  timeZone = LOCAL_TIMEZONE
+): SolarCountdown {
+  const [dawn, sunrise, sunset, dusk] = getSolarTimes(nowMs, 0, latDeg, lonDeg, timeZone);
 
   if (nowMs < dawn.timestampMs) {
     return buildSolarCountdown('NIGHT', dawn.label, dawn.timestampMs, nowMs, 'night');
@@ -121,11 +159,16 @@ export function getSolarCountdown(nowMs = Date.now()): SolarCountdown {
     return buildSolarCountdown('TWILIGHT', dusk.label, dusk.timestampMs, nowMs, 'warning');
   }
 
-  const [tomorrowDawn] = getSolarTimes(nowMs, 1);
+  const [tomorrowDawn] = getSolarTimes(nowMs, 1, latDeg, lonDeg, timeZone);
   return buildSolarCountdown('NIGHT', tomorrowDawn.label, tomorrowDawn.timestampMs, nowMs, 'night');
 }
 
-export function isSolarNight(nowMs = Date.now()): boolean {
-  const [, sunrise, sunset] = getSolarTimes(nowMs, 0);
+export function isSolarNight(
+  nowMs = Date.now(),
+  latDeg = FIELD_LAT,
+  lonDeg = FIELD_LON,
+  timeZone = LOCAL_TIMEZONE
+): boolean {
+  const [, sunrise, sunset] = getSolarTimes(nowMs, 0, latDeg, lonDeg, timeZone);
   return nowMs < sunrise.timestampMs || nowMs >= sunset.timestampMs;
 }

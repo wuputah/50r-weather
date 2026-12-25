@@ -1,0 +1,317 @@
+import { describe, expect, it } from 'vitest';
+import { HOME_AIRPORT, type AirportEntry } from '~/config/station';
+import { getAdvisories } from '~/lib/advisories';
+import {
+  buildAirportIndex,
+  isHomeAirport,
+  resolveActiveMetar,
+  searchAirports,
+} from '~/lib/airportSearch';
+import { computeRunwayCards, densityAltitude } from '~/lib/aviation';
+import {
+  declutterStations,
+  findHoveredTarget,
+  layoutStationLabels,
+  projectViewport,
+} from '~/lib/radarMath';
+import { getSolarTimes } from '~/lib/solar';
+import type { MetarObservation, WeatherCache } from '~/types/weather';
+
+const NOW_MS = Date.parse('2026-12-25T23:00:00Z');
+const NOW_SEC = NOW_MS / 1000;
+
+const KDFW_AIRPORT: AirportEntry = {
+  id: 'KDFW',
+  icaoId: 'KDFW',
+  faaId: 'DFW',
+  name: 'Dallas/Ft Worth Intl, TX',
+  lat: 32.8998,
+  lon: -97.0403,
+  elevFt: 607,
+  hasMetar: true,
+  priority: 0,
+};
+
+const T82_STRIP: AirportEntry = {
+  id: 'T82',
+  faaId: 'T82',
+  name: 'Gillespie County, TX',
+  lat: 30.2433,
+  lon: -98.9092,
+  elevFt: 1695,
+  hasMetar: false,
+  priority: 6,
+};
+
+function makeMetar(overrides: Partial<MetarObservation> & { icaoId: string }): MetarObservation {
+  return {
+    obsTime: NOW_SEC - 600,
+    lat: 30.0,
+    lon: -97.7,
+    temp: 20,
+    dewp: 10,
+    altim: 1013.25,
+    wdir: 180,
+    wspd: 10,
+    visib: '10+',
+    fltCat: 'VFR',
+    rawOb: `METAR ${overrides.icaoId} 252250Z 18010KT 10SM CLR 20/10 A2992`,
+    ...overrides,
+  };
+}
+
+describe('airportSearch helpers', () => {
+  it('identifies HOME_AIRPORT and preserves its rich fields when merging', () => {
+    expect(isHomeAirport(HOME_AIRPORT)).toBe(true);
+    expect(isHomeAirport(KDFW_AIRPORT)).toBe(false);
+
+    const index = buildAirportIndex(
+      [
+        makeMetar({
+          icaoId: 'KT20',
+          lat: 29.5291,
+          lon: -97.4643,
+          name: 'Gonzales/Roger M Dreyer, TX',
+          priority: 5,
+        }),
+      ],
+      [
+        makeMetar({
+          icaoId: 'KDFW',
+          lat: 32.8998,
+          lon: -97.0403,
+          name: 'Dallas/Ft Worth Intl, TX',
+          priority: 0,
+        }),
+      ],
+      [
+        {
+          id: '50R',
+          name: 'Generic 50R Duplicate',
+          lat: 29.85,
+          lon: -97.67,
+        },
+        T82_STRIP,
+      ]
+    );
+
+    const home = index.find((a) => a.id === '50R');
+    expect(home).toBeDefined();
+    expect(home?.name).toBe('Lockhart Municipal');
+    expect(home?.runways?.length).toBe(2);
+    expect(home?.supportsTraffic).toBe(true);
+    expect(home?.metarPriority).toEqual(HOME_AIRPORT.metarPriority);
+
+    // Unifies RADAR_AIRPORTS 'T20' and METAR 'KT20' into one entry
+    const t20Matches = index.filter((a) => a.id === 'T20' || a.icaoId === 'KT20');
+    expect(t20Matches).toHaveLength(1);
+    expect(t20Matches[0].hasMetar).toBe(true);
+    expect(t20Matches[0].priority).toBe(5);
+  });
+
+  it('ranks exact ICAO/FAA matches ahead of prefixes, word matches, and substrings', () => {
+    const index = buildAirportIndex(
+      [
+        makeMetar({ icaoId: 'KAUS', lat: 30.1945, lon: -97.6699, name: 'Austin/Bergstrom Intl, TX', priority: 1 }),
+        makeMetar({ icaoId: 'KATT', lat: 30.3208, lon: -97.7604, name: 'Austin/Camp Mabry, TX', priority: 4 }),
+        makeMetar({ icaoId: 'KHYI', lat: 29.8958, lon: -97.8664, name: 'San Marcos Muni, TX', priority: 4 }),
+      ],
+      [
+        makeMetar({ icaoId: 'KAUN', lat: 38.9548, lon: -121.0816, name: 'Auburn Muni, CA', priority: 5 }),
+        makeMetar({ icaoId: 'KDFW', lat: 32.8998, lon: -97.0403, name: 'Dallas/Ft Worth Intl, TX', priority: 0 }),
+      ],
+      [T82_STRIP]
+    );
+
+    expect(searchAirports(index, 'aus').map((a) => a.id)[0]).toBe('KAUS');
+    expect(searchAirports(index, 'kdfw').map((a) => a.id)).toEqual(['KDFW']);
+    expect(searchAirports(index, 'kau').map((a) => a.id)).toEqual(['KAUS', 'KAUN']);
+    expect(searchAirports(index, 'austin').map((a) => a.id)).toEqual(['KAUS', 'KATT']);
+    expect(searchAirports(index, 'marcos').map((a) => a.id)).toEqual(['KHYI']);
+    expect(searchAirports(index, 't82').map((a) => a.id)).toEqual(['T82']);
+    expect(searchAirports(index, '   ')).toEqual([]);
+  });
+
+  it('resolves METAR uniformly via metarPriority, exact code, and nearest fallback', () => {
+    const reports: MetarObservation[] = [
+      makeMetar({ icaoId: 'KHYI', lat: 29.8958, lon: -97.8664, obsTime: NOW_SEC - 300 }),
+      makeMetar({ icaoId: 'KAUS', lat: 30.1945, lon: -97.6699, obsTime: NOW_SEC - 200 }),
+      makeMetar({ icaoId: 'KDFW', lat: 32.8998, lon: -97.0403, obsTime: NOW_SEC - 120 }),
+      makeMetar({ icaoId: 'KOLD', lat: 30.2433, lon: -98.9092, obsTime: NOW_SEC - 6000 }), // stale (> 90 min)
+      makeMetar({ icaoId: 'KSAT', lat: 29.5337, lon: -98.4698, obsTime: NOW_SEC - 180 }),
+    ];
+
+    // Home airport uses metarPriority (KHYI before KAUS)
+    const homeRes = resolveActiveMetar(HOME_AIRPORT, reports, NOW_SEC);
+    expect(homeRes?.metar.icaoId).toBe('KHYI');
+    expect(homeRes?.isBorrowed).toBe(true);
+    expect(homeRes?.distanceNm).toBeGreaterThan(5);
+
+    // Exact match for reporting airport
+    const dfwRes = resolveActiveMetar(KDFW_AIRPORT, reports, NOW_SEC);
+    expect(dfwRes?.metar.icaoId).toBe('KDFW');
+    expect(dfwRes?.isBorrowed).toBe(false);
+    expect(dfwRes?.distanceNm).toBe(0);
+
+    // Nearest fallback skips stale observation KOLD and picks nearest fresh station (KSAT)
+    const t82Res = resolveActiveMetar(T82_STRIP, reports, NOW_SEC);
+    expect(t82Res?.metar.icaoId).toBe('KSAT');
+    expect(t82Res?.isBorrowed).toBe(true);
+    expect(t82Res?.distanceNm).toBeGreaterThan(30);
+
+    // Respects maxRadiusNm cutoff
+    const noneRes = resolveActiveMetar(T82_STRIP, reports, NOW_SEC, 10);
+    expect(noneRes).toBeNull();
+  });
+});
+
+describe('parameterized aviation, advisories, and solar helpers', () => {
+  it('supports optional runways in computeRunwayCards', () => {
+    const obs = makeMetar({ icaoId: 'KDFW', wdir: 180, wspd: 10 });
+    expect(computeRunwayCards(obs).cards.map((c) => c.rwy)).toEqual([18, 36]);
+    expect(computeRunwayCards(obs, []).cards).toEqual([]);
+    expect(
+      computeRunwayCards(obs, [{ rwy: 17, headingTrue: 175 }]).cards.map((c) => c.rwy)
+    ).toEqual([17]);
+  });
+
+  it('uses provided elevFt in densityAltitude and returns null when elevFt is null', () => {
+    const obs = makeMetar({ icaoId: 'KDEN', temp: 20, dewp: 5, altim: 1013.25 });
+    const homeDa = densityAltitude(obs);
+    const denDa = densityAltitude(obs, 5431);
+    expect(homeDa).not.toBeNull();
+    expect(denDa).not.toBeNull();
+    expect(denDa!).toBeGreaterThan(homeDa! + 4000);
+    expect(densityAltitude(obs, null)).toBeNull();
+  });
+
+  it('filters advisories around the provided center coordinates', () => {
+    const cache: WeatherCache = {
+      tfr: {
+        fetched: NOW_SEC - 60,
+        data: {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              id: 'V_TFR_LOC.6/9999',
+              geometry: {
+                type: 'Polygon',
+                coordinates: [
+                  [
+                    [-97.2, 32.8],
+                    [-96.9, 32.8],
+                    [-96.9, 33.0],
+                    [-97.2, 33.0],
+                    [-97.2, 32.8],
+                  ],
+                ],
+              },
+              properties: {
+                NOTAM_KEY: '6/9999-1-FDC-F',
+                LEGAL: 'VIP',
+                TITLE: 'DFW Test TFR',
+              },
+            },
+          ],
+        },
+      },
+      sigmet: { fetched: NOW_SEC - 60, data: { type: 'FeatureCollection', features: [] } },
+      airmet: { fetched: NOW_SEC - 60, data: { type: 'FeatureCollection', features: [] } },
+    };
+
+    expect(getAdvisories(cache, NOW_MS).items).toHaveLength(0);
+    const dfwAdvisories = getAdvisories(cache, NOW_MS, { lat: KDFW_AIRPORT.lat, lon: KDFW_AIRPORT.lon });
+    expect(dfwAdvisories.items).toHaveLength(1);
+    expect(dfwAdvisories.items[0].kind).toBe('TFR');
+  });
+
+  it('computes solar times for alternate coordinates and timezone', () => {
+    const aus = getSolarTimes(NOW_MS, 0, HOME_AIRPORT.lat, HOME_AIRPORT.lon, 'America/Chicago');
+    const lax = getSolarTimes(NOW_MS, 0, 33.9416, -118.4085, 'America/Los_Angeles');
+    expect(lax[1].timestampMs).toBeGreaterThan(aus[1].timestampMs);
+    expect(lax[1].timeFormatted).not.toBe(aus[1].timeFormatted);
+  });
+});
+
+describe('radarMath activeAirport and hideStationIds support', () => {
+  const weatherCache: WeatherCache = {
+    metar: {
+      fetched: NOW_SEC - 60,
+      data: [
+        makeMetar({ icaoId: 'KHYI', lat: 29.8958, lon: -97.8664 }),
+        makeMetar({ icaoId: 'KAUS', lat: 30.1945, lon: -97.6699 }),
+      ],
+    },
+    metarConus: {
+      fetched: NOW_SEC - 60,
+      data: [
+        makeMetar({ icaoId: 'KDFW', lat: 32.8998, lon: -97.0403, priority: 0 }),
+        makeMetar({ icaoId: 'KDAL', lat: 32.8471, lon: -96.8518, priority: 1 }),
+      ],
+    },
+  };
+
+  it('hides 84R when specified and always includes a non-METAR activeAirport', () => {
+    const atHome = projectViewport(7, HOME_AIRPORT.lat, HOME_AIRPORT.lon, 800, 600, weatherCache, NOW_MS);
+    expect(atHome.stations.some((s) => s.id === '84R')).toBe(true);
+    expect(atHome.stations.some((s) => s.id === '50R')).toBe(true);
+
+    const atT82 = projectViewport(7, T82_STRIP.lat, T82_STRIP.lon, 800, 600, weatherCache, NOW_MS, {
+      activeAirport: T82_STRIP,
+      hideStationIds: new Set(['84R']),
+    });
+    expect(atT82.stations.some((s) => s.id === '84R')).toBe(false);
+    const t82Station = atT82.stations.find((s) => s.id === 'T82');
+    expect(t82Station).toBeDefined();
+    expect(t82Station?.color).toBe('#ffdc83');
+
+    // Decluttering keeps activeAirport even at low zoom
+    const kept = declutterStations(atT82.stations, 800, 600, 4.5, 1, T82_STRIP.id);
+    expect(kept.some((s) => s.id === 'T82')).toBe(true);
+
+    // Label layout places activeAirport label even in a cramped viewport
+    const layout = layoutStationLabels([t82Station!], 800, 600, 1, undefined, T82_STRIP.id);
+    expect(layout.byId.has('T82')).toBe(true);
+  });
+
+  it('excludes hidden stations from hover hit-testing', () => {
+    const fakeEl = {
+      getBoundingClientRect: () => ({
+        left: 0,
+        top: 0,
+        width: 800,
+        height: 600,
+        right: 800,
+        bottom: 600,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+    } as unknown as HTMLElement;
+
+    // Centered directly on 84R (30.0282, -97.167) -> center pixel is (400, 300)
+    const hitWith84R = findHoveredTarget(fakeEl, 400, 300, 8, 30.0282, -97.167, weatherCache, NOW_MS);
+    expect(hitWith84R?.kind).toBe('station');
+    if (hitWith84R?.kind === 'station') {
+      expect(hitWith84R.s.id).toBe('84R');
+    }
+
+    const hitHidden = findHoveredTarget(
+      fakeEl,
+      400,
+      300,
+      8,
+      30.0282,
+      -97.167,
+      weatherCache,
+      NOW_MS,
+      undefined,
+      {
+        activeAirport: KDFW_AIRPORT,
+        hideStationIds: new Set(['84R']),
+      }
+    );
+    expect(hitHidden).toBeNull();
+  });
+});

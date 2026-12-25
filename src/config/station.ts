@@ -1,3 +1,25 @@
+export interface AirportRunwayEnd {
+  rwy: number;
+  headingTrue: number;
+  preferredCalm?: boolean;
+}
+
+export interface AirportEntry {
+  id: string;
+  icaoId?: string;
+  faaId?: string;
+  name: string;
+  lat: number;
+  lon: number;
+  elevFt?: number;
+  hasMetar?: boolean;
+  priority?: number;
+  metarPriority?: readonly string[];
+  runways?: readonly AirportRunwayEnd[];
+  timeZone?: string;
+  supportsTraffic?: boolean;
+}
+
 export interface RadarAirport {
   id: string;
   lat: number;
@@ -15,10 +37,25 @@ export const LOCAL_TIMEZONE = 'America/Chicago';
 
 export const PRIMARY_METAR_PRIORITY = ['KHYI', 'KAUS', 'KBAZ'] as const;
 
-export const RUNWAY_ENDS = [
+export const RUNWAY_ENDS: readonly AirportRunwayEnd[] = [
   { rwy: 18, headingTrue: 182, preferredCalm: true },
   { rwy: 36, headingTrue: 2, preferredCalm: false },
 ] as const;
+
+export const HOME_AIRPORT: AirportEntry = {
+  id: FIELD_ID,
+  faaId: FIELD_ID,
+  name: 'Lockhart Municipal',
+  lat: FIELD_LAT,
+  lon: FIELD_LON,
+  elevFt: FIELD_ELEV_FT,
+  hasMetar: false,
+  priority: 0,
+  metarPriority: PRIMARY_METAR_PRIORITY,
+  runways: RUNWAY_ENDS,
+  timeZone: LOCAL_TIMEZONE,
+  supportsTraffic: true,
+};
 
 export const RADAR_AIRPORTS: readonly RadarAirport[] = [
   { id: '50R', lat: 29.8503, lon: -97.6724, metarId: '50R' },

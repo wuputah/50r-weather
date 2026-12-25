@@ -4,6 +4,7 @@ import {
   FIELD_ELEV_FT,
   PRIMARY_METAR_PRIORITY,
   RUNWAY_ENDS,
+  type AirportRunwayEnd,
 } from '~/config/station';
 import { isSolarNight } from '~/lib/solar';
 import { fmt, fresh, localTime, num, tzAbbr } from '~/lib/time';
@@ -208,11 +209,22 @@ function saturationVaporPressure(tempC: number): number {
   return 6.1121 * Math.pow(10, (7.5 * tempC) / (237.3 + tempC));
 }
 
-export function densityAltitude(m: MetarObservation | null | undefined): number | null {
-  if (!num(m?.altim) || !num(m?.temp) || m.altim < 850 || m.altim > 1100 || m.temp < -80 || m.temp > 60) {
+export function densityAltitude(
+  m: MetarObservation | null | undefined,
+  elevFt: number | null = FIELD_ELEV_FT
+): number | null {
+  if (
+    !num(elevFt) ||
+    !num(m?.altim) ||
+    !num(m?.temp) ||
+    m.altim < 850 ||
+    m.altim > 1100 ||
+    m.temp < -80 ||
+    m.temp > 60
+  ) {
     return null;
   }
-  const pressureAlt = FIELD_ELEV_FT + 145442.16 * (1 - Math.pow(m.altim / 1013.25, 0.190263));
+  const pressureAlt = elevFt + 145442.16 * (1 - Math.pow(m.altim / 1013.25, 0.190263));
   const stationPress = 1013.25 * Math.pow(1 - pressureAlt / 145442.16, 5.25588);
   let vaporPress = 0;
   if (num(m.dewp) && m.dewp >= -80 && m.dewp <= 60) {
@@ -392,7 +404,10 @@ export interface RunwayCardModel {
   gustText?: string;
 }
 
-export function computeRunwayCards(m: MetarObservation | null | undefined): {
+export function computeRunwayCards(
+  m: MetarObservation | null | undefined,
+  runways: readonly AirportRunwayEnd[] = RUNWAY_ENDS
+): {
   cards: RunwayCardModel[];
   calmOrVariable: boolean;
 } {
@@ -400,7 +415,7 @@ export function computeRunwayCards(m: MetarObservation | null | undefined): {
   const vrb = !calm && m?.wdir === 'VRB';
   const calmOrVariable = calm || vrb;
 
-  const cards: RunwayCardModel[] = RUNWAY_ENDS.map(({ rwy, headingTrue, preferredCalm }) => {
+  const cards: RunwayCardModel[] = runways.map(({ rwy, headingTrue, preferredCalm }) => {
     const label = `RWY ${rwy}`;
     if (calmOrVariable) {
       return {
