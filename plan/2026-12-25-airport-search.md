@@ -300,9 +300,62 @@ When the user selects an airport whose METAR (or nearest METAR) is **not** in th
 
 ---
 
-### Phase 5 (Future Follow-Up — Out of Scope for Now)
-- Parameterize `CLIENT_FEEDS` / `useClientWeather` (NWS grid + Open-Meteo winds aloft) and TAF lookup by `activeAirport`, with abort/cancellation and caching back to `HOME_AIRPORT`.
-- Optionally load runway data (e.g. from OurAirports `runways.csv`) so runway wind cards work for airports beyond `50R`.
+### Phase 5: Dynamic NWS Forecast for `activeAirport`
+- **Deliverable:** Switching `activeAirport` dynamically fetches and displays the **Next 6 hours · NWS forecast** for `activeAirport.lat` / `.lon` (keeping `50R` cached for instant return and leaving radar metadata polling untouched).
+- **Changes:**
+  - `src/lib/clientWeather.ts`: Parameterize the `grid` feed URL builder (`buildGridPointsUrl(lat, lon)`) and `fetchClientFeed('grid', signal, fetchImpl, coords)`.
+  - `src/hooks/useClientWeather.ts`: Split/key the `grid` cache by rounded coordinates (`lat.toFixed(3),lon.toFixed(3)`) with `AbortController` cancellation on airport switch, retaining `HOME_AIRPORT`'s cached grid for instant reset. Keep `radar` polling independent so switching airports does not re-fetch radar metadata.
+  - `src/routes/index.tsx` & `src/components/ForecastSection.tsx`: Pass the active airport's grid cache and remove the `(50R)` label once dynamic. Show a clean loading/error state while fetching (and handle non-US / out-of-NWS-coverage coordinates gracefully with `Forecast unavailable`).
+- **Tests & Verification:**
+  - Add unit tests in `tests/client-weather.test.ts` covering coordinate-parameterized grid URLs, cancellation on airport change, cache hit when returning to `50R`, and graceful handling of NWS 404/non-CONUS responses.
+  - Verify switching `50R` → `KDFW` → `KLAX` → `50R` updates the 6-hour table (and local timezone/zone abbreviation if available) and restores `50R` instantly without extra requests.
+  - Run `pnpm typecheck && pnpm test && pnpm build && pnpm build:static`.
+- **Gate:** **Pause for human verification & git commit.**
+
+---
+
+### Phase 6: Dynamic Winds Aloft for `activeAirport`
+- **Deliverable:** Switching `activeAirport` dynamically fetches and displays **Winds aloft · GFS / MSL** from Open-Meteo for `activeAirport.lat` / `.lon` (with coordinate-keyed caching and instant reset to `50R`).
+- **Changes:**
+  - `src/lib/clientWeather.ts`: Parameterize the `aloft` feed URL builder (`buildAloftUrl(lat, lon)`) and `fetchClientFeed('aloft', signal, fetchImpl, coords)`.
+  - `src/hooks/useClientWeather.ts`: Reuse the same coordinate-keyed caching and `AbortController` pattern from Phase 5 for `aloft` (retaining `HOME_AIRPORT`'s cached aloft data).
+  - `src/routes/index.tsx` & `src/components/WindsAloftSection.tsx`: Pass the active airport's aloft cache and remove the `(50R)` label.
+- **Tests & Verification:**
+  - Extend `tests/client-weather.test.ts` covering coordinate-parameterized aloft URLs, cancellation on rapid switching, and cache retention for `HOME_AIRPORT`.
+  - Verify switching `50R` → `KDEN` → `KJFK` → `50R` updates winds aloft speeds/directions/temps (note high-elevation sites like `KDEN` showing `Unavailable` below surface pressure levels as expected).
+  - Run `pnpm typecheck && pnpm test && pnpm build && pnpm build:static`.
+- **Gate:** **Pause for human verification & git commit.**
+
+---
+
+### Phase 7: Dynamic TAF for `activeAirport`
+- **Deliverable:** Switching `activeAirport` displays the **TAF** for the selected airport (or the resolved/nearest TAF station when the selected airport doesn't publish one), instead of always showing `KAUS`.
+- **Changes:**
+  - `worker/src/index.ts`: Add `GET`/`HEAD` `/api/taf?id=<ICAO>` route proxying `https://aviationweather.gov/api/data/taf?ids=<ICAO>` (validating `/^[A-Z0-9]{4}$/`, returning `400` on invalid IDs, `200 { icaoId, fetched, text }` with `caches.default` edge caching for `300s`, CORS headers, graceful empty text on `204`).
+  - `src/routes/api/taf.ts`: Add matching Nitro route for local `pnpm dev`.
+  - `src/routes/index.tsx`: Manage `remoteTafCache` keyed by target ICAO (`HOME_AIRPORT` continues reading `serverCache.taf` for `KAUS` with zero extra requests). When viewing another airport, request `/api/taf?id=<targetIcao>` (trying `activeAirport.icaoId`, then `resolvedMetar.metar.icaoId` if different and no TAF is returned).
+  - `src/components/RawReportsSection.tsx`: Remove the hardcoded `KAUS TAF (home field)` label when displaying a dynamic TAF, and clearly show the station code (or `<ID> TAF unavailable` if none exists).
+- **Tests & Verification:**
+  - Add unit tests for ICAO validation, response parsing, empty/`204` handling, and fallback selection.
+  - Smoke-test `GET /api/taf?id=KDFW` (200 with TAF), `GET /api/taf?id=T82` or invalid ID (400), and verify switching `50R` → `KDFW` → `50R` updates and restores `KAUS` TAF.
+  - Run `pnpm typecheck && pnpm worker:typecheck && pnpm test && pnpm build && pnpm build:static`.
+- **Gate:** **Pause for human verification & git commit** (plus Worker deploy if pushing to `main`).
+
+---
+
+### Phase 8: Static Runway Data & Dynamic Runway Wind Cards
+- **Deliverable:** Include compact runway headings from OurAirports `runways.csv` in `airports-index.json` so **runway wind cards and the wind-compass runway overlay** work across US airports, not just `50R`.
+- **Changes:**
+  - `scripts/build-airports-index.mjs` (+ `.d.mts`): Download OurAirports `runways.csv` (or `--runways <file>`), filter open runways (`closed !== '1'`) with valid true headings (`le_heading_degT` / `he_heading_degT`) and numeric ident pairs (skipping helipads `H1` etc.), attach compact runway pairs (e.g., ordered by length descending, capped to keep JSON size small) to each airport in `data/airports-index.json`. Preserve `HOME_AIRPORT`'s `preferredCalm: true` on RWY `18`.
+  - `src/config/station.ts`: Optionally extend `AirportRunwayEnd` with `lengthFt?` / `surface?` / `pairId?` while keeping `rwy` (string or number to handle `18L`/`18R` parallel runways!).
+  - `src/lib/aviation.ts`: Update `computeRunwayCards()` to support alphanumeric runway designators (`17L`, `35R`, `18`, `36`) and pick the best wind pair when an airport has multiple runways.
+  - `src/components/TopMetricsGrid.tsx`: Render the runway overlay and wind cards for the active/best-wind runway pair when `activeAirport.runways` has data (with clean handling for `18L`/`36R` labels, multiple pairs, and calm-wind fallback without a hardcoded `preferredCalm` note when none is defined).
+- **Tests & Verification:**
+  - Extend `tests/airport-index-builder.test.ts` covering `runways.csv` parsing, closed/helipad filtering, heading extraction, parallel runway labels (`17L`/`35R`), and sorting by length.
+  - Extend `tests/aviation.test.ts` / `tests/airport-search.test.ts` for parallel runway designators and multi-runway selection.
+  - Re-run `pnpm airports:upload:local`, inspect updated JSON raw/gzip size, and spot-check `50R`, `84R`, `KHYI`, `KAUS`, `KDFW`, and `T82` in the Wind tile.
+  - Run `pnpm typecheck && pnpm worker:typecheck && pnpm test && pnpm build && pnpm build:static`.
+- **Gate:** **Pause for human verification, prod R2 upload (`pnpm airports:upload`), & git commit.**
 
 ---
 
