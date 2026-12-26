@@ -10,6 +10,12 @@ interface RawReportsSectionProps {
   data: WeatherCache;
   nowMs: number;
   activeAirport?: AirportEntry;
+  tafOverride?: {
+    icaoId?: string;
+    text?: string;
+    loading?: boolean;
+    error?: string;
+  };
 }
 
 export function FormattedReport({
@@ -49,21 +55,40 @@ export function RawReportsSection({
   data,
   nowMs,
   activeAirport = HOME_AIRPORT,
+  tafOverride,
 }: RawReportsSectionProps) {
   const metarRaw = typeof metar?.rawOb === 'string' ? metar.rawOb.trim() : '';
-  const tafRaw = fresh(data, 'taf', 43200, nowMs);
-  const taf = typeof tafRaw === 'string' ? tafRaw.trim() : '';
   const isHome = isHomeAirport(activeAirport);
 
-  const tafFallback = data.taf?.error
-    ? 'TAF feed error — retrying'
-    : !data.taf?.fetched
-      ? 'Loading TAF…'
-      : 'KAUS TAF unavailable';
+  const tafRaw = fresh(data, 'taf', 43200, nowMs);
+  const homeTaf = typeof tafRaw === 'string' ? tafRaw.trim() : '';
+
+  const usingOverride = !isHome && tafOverride !== undefined;
+  const taf = usingOverride ? (tafOverride.text || '').trim() : homeTaf;
+  const tafFallback = usingOverride
+    ? tafOverride.error && !tafOverride.text
+      ? 'TAF feed error — retrying'
+      : tafOverride.loading
+        ? 'Loading TAF…'
+        : `${tafOverride.icaoId || activeAirport.id} TAF unavailable`
+    : data.taf?.error
+      ? 'TAF feed error — retrying'
+      : !data.taf?.fetched
+        ? 'Loading TAF…'
+        : 'KAUS TAF unavailable';
+
+  const tafSourceLabel =
+    usingOverride &&
+    tafOverride.icaoId &&
+    taf &&
+    tafOverride.icaoId.toUpperCase() !== activeAirport.id.toUpperCase() &&
+    tafOverride.icaoId.toUpperCase() !== (activeAirport.icaoId || '').toUpperCase()
+      ? ` · TAF ${tafOverride.icaoId}`
+      : '';
 
   return (
     <section className="reportbox">
-      <h2>Raw aviation reports{!isHome ? ' · TAF is KAUS (home field)' : ''}</h2>
+      <h2>Raw aviation reports{tafSourceLabel}</h2>
       <div className="report-wells">
         <div className="report-well">
           <FormattedReport text={metarRaw} fallback="METAR unavailable" />

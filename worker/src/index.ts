@@ -5,6 +5,7 @@ import {
   FIELD_LON,
   WEATHER_FEED_KEYS,
   awcMetarJsonUrl,
+  awcTafUrl,
   extractStationNamesFromSnapshot,
   isNum,
   isValidIcaoId,
@@ -48,6 +49,7 @@ const WEATHER_EDGE_CACHE_TTL_SEC = 60;
 const WEATHER_CRON_INTERVAL_SEC = 300;
 const AIRPORTS_INDEX_CACHE_TTL_SEC = 86_400;
 const METAR_DETAIL_CACHE_TTL_SEC = 60;
+const TAF_DETAIL_CACHE_TTL_SEC = 300;
 const TRAFFIC_CACHE_TTL_SEC = 10;
 const TFR_TEXT_CACHE_TTL_SEC = 600;
 
@@ -662,6 +664,34 @@ async function handleMetarDetail(icaoParam: string | null): Promise<Response> {
   });
 }
 
+async function handleTafDetail(icaoParam: string | null): Promise<Response> {
+  if (!isValidIcaoId(icaoParam)) {
+    return new Response(JSON.stringify({ error: 'Invalid ICAO station id' }), {
+      status: 400,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        ...CORS_HEADERS,
+      },
+    });
+  }
+
+  const icaoId = icaoParam.trim().toUpperCase();
+  const res = await fetchUpstream(awcTafUrl(icaoId), 'text/plain');
+  const fetched = Date.now() / 1000;
+  const text = res.status === 204 ? '' : (await res.text()).replace(/\r\n/g, '\n').trim();
+
+  return new Response(JSON.stringify({ icaoId, fetched, text }), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': `public, max-age=${TAF_DETAIL_CACHE_TTL_SEC}`,
+      'X-Fetched-At': String(Math.floor(fetched)),
+      ...CORS_HEADERS,
+    },
+  });
+}
+
 async function handleTfrDetail(notamId: string | null): Promise<Response> {
   if (!isValidTfrNotamId(notamId)) {
     return new Response(JSON.stringify({ error: 'Invalid TFR NOTAM id' }), {
@@ -730,6 +760,7 @@ export default {
       url.pathname !== '/api/metars-conus' &&
       url.pathname !== '/api/airports-index' &&
       url.pathname !== '/api/metar' &&
+      url.pathname !== '/api/taf' &&
       url.pathname !== '/api/traffic' &&
       url.pathname !== '/api/tfr'
     ) {
@@ -776,6 +807,37 @@ export default {
       }
       try {
         const response = await handleMetarDetail(icaoParam);
+        if (response.ok) {
+          ctx.waitUntil(cache.put(cacheKey, response.clone()));
+        }
+        return request.method === 'HEAD'
+          ? new Response(null, { status: response.status, headers: response.headers })
+          : response;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return new Response(JSON.stringify({ error: msg }), {
+          status: 502,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            ...CORS_HEADERS,
+          },
+        });
+      }
+    }
+
+    if (url.pathname === '/api/taf') {
+      const icaoParam = url.searchParams.get('id');
+      const cache = (caches as unknown as { default: Cache }).default;
+      const cacheKey = new Request(url.toString(), { method: 'GET' });
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        return request.method === 'HEAD'
+          ? new Response(null, { status: cached.status, headers: cached.headers })
+          : cached;
+      }
+      try {
+        const response = await handleTafDetail(icaoParam);
         if (response.ok) {
           ctx.waitUntil(cache.put(cacheKey, response.clone()));
         }

@@ -1,6 +1,7 @@
 import type { MetarObservation } from '~/types/weather';
 
 export const AWC_METAR_API_URL = 'https://aviationweather.gov/api/data/metar';
+export const AWC_TAF_API_URL = 'https://aviationweather.gov/api/data/taf';
 const VALID_ICAO_RE = /^[A-Z0-9]{4}$/;
 const VRB_WIND_RE = /\bVRB\d{2,3}(?:G\d{2,3})?(?:KT|MPS)\b/;
 
@@ -16,6 +17,11 @@ export function isValidIcaoId(raw: string | null | undefined): raw is string {
 export function awcMetarJsonUrl(icaoId: string, hours = 3): string {
   const clean = icaoId.trim().toUpperCase();
   return `${AWC_METAR_API_URL}?ids=${encodeURIComponent(clean)}&format=json&hours=${hours}`;
+}
+
+export function awcTafUrl(icaoId: string): string {
+  const clean = icaoId.trim().toUpperCase();
+  return `${AWC_TAF_API_URL}?ids=${encodeURIComponent(clean)}`;
 }
 
 export function normalizeAwcMetarJson(payload: unknown): MetarObservation[] {

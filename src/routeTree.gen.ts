@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApiAirportsIndexRouteImport } from './routes/api/airports-index'
 import { Route as ApiMetarRouteImport } from './routes/api/metar'
 import { Route as ApiMetarsConusRouteImport } from './routes/api/metars-conus'
+import { Route as ApiTafRouteImport } from './routes/api/taf'
 import { Route as ApiTfrRouteImport } from './routes/api/tfr'
 import { Route as ApiTrafficRouteImport } from './routes/api/traffic'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
@@ -36,6 +37,11 @@ const ApiMetarRoute = ApiMetarRouteImport.update({
 const ApiMetarsConusRoute = ApiMetarsConusRouteImport.update({
   id: '/api/metars-conus',
   path: '/api/metars-conus',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiTafRoute = ApiTafRouteImport.update({
+  id: '/api/taf',
+  path: '/api/taf',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiTfrRoute = ApiTfrRouteImport.update({
@@ -64,6 +70,7 @@ export interface FileRoutesByFullPath {
   '/api/airports-index': typeof ApiAirportsIndexRoute
   '/api/metar': typeof ApiMetarRoute
   '/api/metars-conus': typeof ApiMetarsConusRoute
+  '/api/taf': typeof ApiTafRoute
   '/api/tfr': typeof ApiTfrRoute
   '/api/traffic': typeof ApiTrafficRoute
   '/api/version': typeof ApiVersionRoute
@@ -74,6 +81,7 @@ export interface FileRoutesByTo {
   '/api/airports-index': typeof ApiAirportsIndexRoute
   '/api/metar': typeof ApiMetarRoute
   '/api/metars-conus': typeof ApiMetarsConusRoute
+  '/api/taf': typeof ApiTafRoute
   '/api/tfr': typeof ApiTfrRoute
   '/api/traffic': typeof ApiTrafficRoute
   '/api/version': typeof ApiVersionRoute
@@ -85,6 +93,7 @@ export interface FileRoutesById {
   '/api/airports-index': typeof ApiAirportsIndexRoute
   '/api/metar': typeof ApiMetarRoute
   '/api/metars-conus': typeof ApiMetarsConusRoute
+  '/api/taf': typeof ApiTafRoute
   '/api/tfr': typeof ApiTfrRoute
   '/api/traffic': typeof ApiTrafficRoute
   '/api/version': typeof ApiVersionRoute
@@ -97,6 +106,7 @@ export interface FileRouteTypes {
     | '/api/airports-index'
     | '/api/metar'
     | '/api/metars-conus'
+    | '/api/taf'
     | '/api/tfr'
     | '/api/traffic'
     | '/api/version'
@@ -107,6 +117,7 @@ export interface FileRouteTypes {
     | '/api/airports-index'
     | '/api/metar'
     | '/api/metars-conus'
+    | '/api/taf'
     | '/api/tfr'
     | '/api/traffic'
     | '/api/version'
@@ -117,6 +128,7 @@ export interface FileRouteTypes {
     | '/api/airports-index'
     | '/api/metar'
     | '/api/metars-conus'
+    | '/api/taf'
     | '/api/tfr'
     | '/api/traffic'
     | '/api/version'
@@ -128,6 +140,7 @@ export interface RootRouteChildren {
   ApiAirportsIndexRoute: typeof ApiAirportsIndexRoute
   ApiMetarRoute: typeof ApiMetarRoute
   ApiMetarsConusRoute: typeof ApiMetarsConusRoute
+  ApiTafRoute: typeof ApiTafRoute
   ApiTfrRoute: typeof ApiTfrRoute
   ApiTrafficRoute: typeof ApiTrafficRoute
   ApiVersionRoute: typeof ApiVersionRoute
@@ -162,6 +175,13 @@ declare module '@tanstack/react-router' {
       path: '/api/metars-conus'
       fullPath: '/api/metars-conus'
       preLoaderRoute: typeof ApiMetarsConusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/taf': {
+      id: '/api/taf'
+      path: '/api/taf'
+      fullPath: '/api/taf'
+      preLoaderRoute: typeof ApiTafRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/tfr': {
@@ -200,6 +220,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAirportsIndexRoute: ApiAirportsIndexRoute,
   ApiMetarRoute: ApiMetarRoute,
   ApiMetarsConusRoute: ApiMetarsConusRoute,
+  ApiTafRoute: ApiTafRoute,
   ApiTfrRoute: ApiTfrRoute,
   ApiTrafficRoute: ApiTrafficRoute,
   ApiVersionRoute: ApiVersionRoute,

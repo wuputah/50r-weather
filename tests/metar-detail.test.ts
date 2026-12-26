@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   awcMetarJsonUrl,
+  awcTafUrl,
   isValidIcaoId,
   normalizeAwcMetarJson,
 } from '~/server/metarDetail';
 import {
   awcMetarJsonUrl as workerAwcMetarJsonUrl,
+  awcTafUrl as workerAwcTafUrl,
   isValidIcaoId as workerIsValidIcaoId,
   normalizeAwcMetarJson as workerNormalizeAwcMetarJson,
 } from '../worker/src/metar';
+import { resolveTafCandidates } from '~/lib/airportSearch';
 
 describe('METAR detail validation & URL helpers', () => {
   it('validates 4-character alphanumeric ICAO IDs', () => {
@@ -27,6 +30,32 @@ describe('METAR detail validation & URL helpers', () => {
       'https://aviationweather.gov/api/data/metar?ids=KDFW&format=json&hours=3'
     );
     expect(workerAwcMetarJsonUrl('kdfw')).toBe(awcMetarJsonUrl('KDFW'));
+
+    expect(awcTafUrl(' kdfw ')).toBe('https://aviationweather.gov/api/data/taf?ids=KDFW');
+    expect(workerAwcTafUrl('kdfw')).toBe(awcTafUrl('KDFW'));
+  });
+
+  it('orders unique ICAO candidates for TAF lookup with nearest METAR fallback', () => {
+    expect(
+      resolveTafCandidates(
+        { id: 'KDFW', icaoId: 'KDFW', faaId: 'DFW', name: 'DFW', lat: 32.9, lon: -97.04 },
+        'KDFW'
+      )
+    ).toEqual(['KDFW']);
+
+    expect(
+      resolveTafCandidates(
+        { id: 'T82', faaId: 'T82', name: 'Gillespie County', lat: 30.24, lon: -98.91 },
+        'KSAT'
+      )
+    ).toEqual(['KSAT', 'KT82']);
+
+    expect(
+      resolveTafCandidates(
+        { id: '84R', icaoId: 'K84R', faaId: '84R', name: 'Smithville', lat: 30.03, lon: -97.17 },
+        'KHYI'
+      )
+    ).toEqual(['K84R', 'KHYI']);
   });
 
   it('normalizes AWC JSON records, detects VRB wind, deduplicates, and sorts newest first', () => {

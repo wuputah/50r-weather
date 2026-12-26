@@ -394,3 +394,28 @@ export function buildAwcUrlForAirport(airport: AirportEntry, zoom = 8): string {
   const center = encodeURIComponent(`${airport.lat.toFixed(4)},${airport.lon.toFixed(4)}`);
   return `https://aviationweather.gov/gfa/?tab=obs&center=${center}&zoom=${zoom}&basemap=vfrChart&autoRefresh=5`;
 }
+
+/**
+ * Returns ordered, unique 4-character ICAO candidates to check for a TAF:
+ * selected airport first, then the resolved/nearest METAR station as fallback.
+ */
+export function resolveTafCandidates(
+  airport: AirportEntry,
+  resolvedMetarIcao?: string | null
+): string[] {
+  const candidates = new Set<string>();
+  const add = (raw?: string | null) => {
+    const clean = normalizeId(raw ?? undefined);
+    if (/^[A-Z0-9]{4}$/.test(clean)) {
+      candidates.add(clean);
+    }
+  };
+  add(airport.icaoId);
+  add(airport.id);
+  add(resolvedMetarIcao);
+  const faa = normalizeId(airport.faaId);
+  if (faa.length === 3) {
+    add(`K${faa}`);
+  }
+  return Array.from(candidates);
+}

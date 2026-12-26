@@ -18,6 +18,7 @@ import {
   isHomeAirport,
   mergeMetarObservationsByKey,
   resolveActiveMetar,
+  resolveTafCandidates,
 } from '~/lib/airportSearch';
 import { getMockWeather } from '~/lib/mock';
 import { fresh } from '~/lib/time';
@@ -41,11 +42,22 @@ const AIRPORTS_INDEX_URL =
 const METAR_DETAIL_URL =
   (import.meta.env.VITE_METAR_DETAIL_URL || '').trim() ||
   (API_BASE ? `${API_BASE}/api/metar` : '/api/metar');
+const TAF_DETAIL_URL =
+  (import.meta.env.VITE_TAF_DETAIL_URL || '').trim() ||
+  (API_BASE ? `${API_BASE}/api/taf` : '/api/taf');
+const TAF_CACHE_TTL_MS = 10 * 60 * 1000;
 const VALID_ICAO_RE = /^[A-Z0-9]{4}$/;
 
 interface RemoteMetarCache {
   icaoId: string;
   data: MetarObservation[];
+  fetched: number;
+  error?: string;
+}
+
+interface RemoteTafEntry {
+  icaoId: string;
+  text: string;
   fetched: number;
   error?: string;
 }
@@ -119,6 +131,10 @@ function DashboardPage() {
   const [loadingAirportsIndex, setLoadingAirportsIndex] = useState(false);
   const [remoteMetarCache, setRemoteMetarCache] = useState<RemoteMetarCache | null>(null);
   const [loadingRemoteMetar, setLoadingRemoteMetar] = useState(false);
+  const [remoteTafByKey, setRemoteTafByKey] = useState<Record<string, RemoteTafEntry>>({});
+  const remoteTafByKeyRef = useRef(remoteTafByKey);
+  remoteTafByKeyRef.current = remoteTafByKey;
+  const [loadingRemoteTaf, setLoadingRemoteTaf] = useState(false);
   const [searchResetSignal, setSearchResetSignal] = useState(0);
 
   const burnIn = useBurnIn();
@@ -622,6 +638,123 @@ function DashboardPage() {
     targetRemoteIcao && remoteMetarCache?.icaoId === targetRemoteIcao && remoteMetarCache.fetched > 0
       ? remoteMetarCache.fetched
       : activeData.metar?.fetched;
+
+  const tafCandidates = useMemo(
+    () => (isMock || isHome ? [] : resolveTafCandidates(activeAirport, resolvedMetar?.metar.icaoId)),
+    [isMock, isHome, activeAirport, resolvedMetar?.metar.icaoId]
+  );
+  const tafCacheKey = tafCandidates.join(',');
+
+  // Fetch TAF on demand for non-home airports (tries selected ICAO first, then nearest METAR station)
+  useEffect(() => {
+    if (!tafCacheKey || burnIn.sleepActive) {
+      setLoadingRemoteTaf(false);
+      return;
+    }
+
+    const candidates = tafCacheKey.split(',').filter(Boolean);
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
+
+    const scheduleNext = (delayMs: number) => {
+      if (!active) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void pollTaf();
+      }, delayMs);
+    };
+
+    const pollTaf = async () => {
+      if (!active) return;
+      controller?.abort();
+      const ac = new AbortController();
+      controller = ac;
+      setLoadingRemoteTaf(true);
+      let nextDelayMs = TAF_CACHE_TTL_MS;
+
+      try {
+        let found: RemoteTafEntry | null = null;
+        for (const id of candidates) {
+          const res = await fetch(`${TAF_DETAIL_URL}?id=${encodeURIComponent(id)}`, {
+            headers: { Accept: 'application/json' },
+            signal: ac.signal,
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const payload = (await res.json()) as {
+            icaoId?: string;
+            fetched?: number;
+            text?: string;
+          };
+          const text = typeof payload.text === 'string' ? payload.text.trim() : '';
+          if (text) {
+            found = {
+              icaoId: (payload.icaoId || id).toUpperCase(),
+              text,
+              fetched:
+                typeof payload.fetched === 'number' && payload.fetched > 0
+                  ? payload.fetched
+                  : Date.now() / 1000,
+            };
+            break;
+          }
+        }
+
+        if (active) {
+          const entry: RemoteTafEntry = found ?? {
+            icaoId: candidates[0] || activeAirport.id,
+            text: '',
+            fetched: Date.now() / 1000,
+          };
+          setRemoteTafByKey((prev) => ({ ...prev, [tafCacheKey]: entry }));
+        }
+      } catch (err) {
+        if (!active || ac.signal.aborted) return;
+        nextDelayMs = WEATHER_POLL_INTERVAL_MS;
+        const message = err instanceof Error ? err.message : String(err);
+        setRemoteTafByKey((prev) => {
+          const existing = prev[tafCacheKey];
+          return {
+            ...prev,
+            [tafCacheKey]: existing
+              ? { ...existing, error: message }
+              : { icaoId: candidates[0] || activeAirport.id, text: '', fetched: 0, error: message },
+          };
+        });
+      } finally {
+        if (active) setLoadingRemoteTaf(false);
+      }
+
+      scheduleNext(nextDelayMs);
+    };
+
+    const existing = remoteTafByKeyRef.current[tafCacheKey];
+    if (existing && existing.fetched > 0 && Date.now() - existing.fetched * 1000 < TAF_CACHE_TTL_MS) {
+      setLoadingRemoteTaf(false);
+      const remaining = Math.max(1_000, TAF_CACHE_TTL_MS - (Date.now() - existing.fetched * 1000));
+      scheduleNext(remaining);
+    } else {
+      void pollTaf();
+    }
+
+    return () => {
+      active = false;
+      controller?.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [tafCacheKey, activeAirport.id, burnIn.sleepActive]);
+
+  const activeTafOverride =
+    !isMock && !isHome && tafCacheKey
+      ? {
+          icaoId: remoteTafByKey[tafCacheKey]?.icaoId ?? tafCandidates[0],
+          text: remoteTafByKey[tafCacheKey]?.text ?? '',
+          loading: loadingRemoteTaf && !remoteTafByKey[tafCacheKey]?.fetched,
+          error: remoteTafByKey[tafCacheKey]?.error,
+        }
+      : undefined;
+
   const forecastAnchorMs = Math.floor(clockNowMs / 3600000) * 3600000;
   const activeTimeZone = activeAirport.timeZone || activeData.grid?.data?.timeZone;
   const activeAirportWithZone = useMemo(
@@ -698,6 +831,7 @@ function DashboardPage() {
                   data={activeData}
                   nowMs={nowMs}
                   activeAirport={activeAirport}
+                  tafOverride={activeTafOverride}
                 />
               </div>
             </div>

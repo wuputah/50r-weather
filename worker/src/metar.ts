@@ -31,6 +31,7 @@ export const METAR_STATION_INFO_BBOX = [
 export const AWC_METAR_CSV_URL = 'https://aviationweather.gov/data/cache/metars.cache.csv';
 export const AWC_STATION_INFO_URL = 'https://aviationweather.gov/data/cache/stations.cache.json';
 export const AWC_METAR_API_URL = 'https://aviationweather.gov/api/data/metar';
+export const AWC_TAF_API_URL = 'https://aviationweather.gov/api/data/taf';
 const VALID_ICAO_RE = /^[A-Z0-9]{4}$/;
 
 export function isValidIcaoId(raw: string | null | undefined): raw is string {
@@ -41,6 +42,11 @@ export function isValidIcaoId(raw: string | null | undefined): raw is string {
 export function awcMetarJsonUrl(icaoId: string, hours = 3): string {
   const clean = icaoId.trim().toUpperCase();
   return `${AWC_METAR_API_URL}?ids=${encodeURIComponent(clean)}&format=json&hours=${hours}`;
+}
+
+export function awcTafUrl(icaoId: string): string {
+  const clean = icaoId.trim().toUpperCase();
+  return `${AWC_TAF_API_URL}?ids=${encodeURIComponent(clean)}`;
 }
 
 export function normalizeAwcMetarJson(payload: unknown): MetarObs[] {
