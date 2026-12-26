@@ -3,12 +3,14 @@ import { readFile, writeFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 export const AIRPORTS_CSV_URL =
   'https://davidmegginson.github.io/ourairports-data/airports.csv';
 export const RUNWAYS_CSV_URL =
   'https://davidmegginson.github.io/ourairports-data/runways.csv';
+export const AWC_STATIONS_GZ_URL =
+  'https://aviationweather.gov/data/cache/stations.cache.json.gz';
 export const FAA_NASR_INDEX_URL =
   'https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/';
 export const DEFAULT_OUTPUT_PATH = resolve(process.cwd(), 'data/airports-index.json');
@@ -420,15 +422,52 @@ async function fetchFaaNasrData() {
 }
 
 /**
+ * Parses AWC `stations.cache.json` and returns a Set of uppercase ICAO/FAA IDs
+ * for stations whose `siteType` includes `METAR`.
+ */
+export function parseAwcMetarStationsJson(jsonText) {
+  const rows = JSON.parse(jsonText);
+  if (!Array.isArray(rows)) {
+    throw new Error('Invalid AWC stations JSON: expected array');
+  }
+  const metarIds = new Set();
+  for (const row of rows) {
+    if (!row || !Array.isArray(row.siteType) || !row.siteType.includes('METAR')) continue;
+    const icao = typeof row.icaoId === 'string' ? row.icaoId.trim().toUpperCase() : '';
+    const faa = typeof row.faaId === 'string' ? row.faaId.trim().toUpperCase() : '';
+    if (icao) metarIds.add(icao);
+    if (faa) metarIds.add(faa);
+  }
+  return metarIds;
+}
+
+async function fetchAwcMetarStationIds() {
+  process.stdout.write(`Downloading ${AWC_STATIONS_GZ_URL} (METAR station list) ...\n`);
+  const res = await fetch(AWC_STATIONS_GZ_URL, {
+    headers: { 'User-Agent': 'LFC-TV airport index builder' },
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} downloading ${AWC_STATIONS_GZ_URL}`);
+  }
+  const rawBuf = Buffer.from(await res.arrayBuffer());
+  const text =
+    rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b
+      ? gunzipSync(rawBuf).toString('utf8')
+      : rawBuf.toString('utf8');
+  return parseAwcMetarStationsJson(text);
+}
+
+/**
  * Converts OurAirports `airports.csv` (and optional `runways.csv`, FAA closed-runway remarks,
- * and FAA public-use IDs) into a compact array of US AirportEntry objects.
+ * FAA public-use IDs, and AWC METAR station IDs) into a compact array of US AirportEntry objects.
  */
 export function buildAirportsIndexFromCsv(
   csvText,
   generatedAt = new Date().toISOString(),
   runwaysByIdent,
   closedRunwaysByArptId,
-  publicAirportIds
+  publicAirportIds,
+  metarStationIds
 ) {
   const lines = csvText.split(/\r?\n/);
   const headerLine = lines[0];
@@ -544,6 +583,13 @@ export function buildAirportsIndexFromCsv(
         (icaoId.startsWith('K') && publicAirportIds.has(icaoId.slice(1)))
       : false;
 
+    const hasMetarStation = metarStationIds
+      ? (icaoId ? metarStationIds.has(icaoId) : false) ||
+        metarStationIds.has(id) ||
+        (faaId ? metarStationIds.has(faaId) : false) ||
+        (icaoId.startsWith('K') && metarStationIds.has(icaoId.slice(1)))
+      : false;
+
     const entry = {
       id,
       ...(icaoId ? { icaoId } : {}),
@@ -553,6 +599,7 @@ export function buildAirportsIndexFromCsv(
       lon: round4(lon),
       ...(elevFt !== undefined ? { elevFt } : {}),
       priority,
+      ...(hasMetarStation ? { hasMetar: true } : {}),
       ...(isPublicUse ? { publicUse: true } : {}),
       ...(runwayPairs?.length ? { runwayPairs } : {}),
     };
@@ -576,8 +623,10 @@ function parseArgs(argv) {
   let runwaysPath = null;
   let faaRemarksPath = null;
   let faaBasePath = null;
+  let awcStationsPath = null;
   let skipRunways = false;
   let skipFaaRemarks = false;
+  let skipAwcStations = false;
   let outputPath = DEFAULT_OUTPUT_PATH;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -589,20 +638,43 @@ function parseArgs(argv) {
       faaRemarksPath = resolve(process.cwd(), argv[++i]);
     } else if (arg === '--faa-base' && argv[i + 1]) {
       faaBasePath = resolve(process.cwd(), argv[++i]);
+    } else if (arg === '--awc-stations' && argv[i + 1]) {
+      awcStationsPath = resolve(process.cwd(), argv[++i]);
     } else if (arg === '--no-runways') {
       skipRunways = true;
     } else if (arg === '--no-faa-remarks') {
       skipFaaRemarks = true;
+    } else if (arg === '--no-awc-stations') {
+      skipAwcStations = true;
     } else if (arg === '--out' && argv[i + 1]) {
       outputPath = resolve(process.cwd(), argv[++i]);
     }
   }
-  return { inputPath, runwaysPath, faaRemarksPath, faaBasePath, skipRunways, skipFaaRemarks, outputPath };
+  return {
+    inputPath,
+    runwaysPath,
+    faaRemarksPath,
+    faaBasePath,
+    awcStationsPath,
+    skipRunways,
+    skipFaaRemarks,
+    skipAwcStations,
+    outputPath,
+  };
 }
 
 async function main() {
-  const { inputPath, runwaysPath, faaRemarksPath, faaBasePath, skipRunways, skipFaaRemarks, outputPath } =
-    parseArgs(process.argv.slice(2));
+  const {
+    inputPath,
+    runwaysPath,
+    faaRemarksPath,
+    faaBasePath,
+    awcStationsPath,
+    skipRunways,
+    skipFaaRemarks,
+    skipAwcStations,
+    outputPath,
+  } = parseArgs(process.argv.slice(2));
   let csvText;
   if (inputPath) {
     csvText = await readFile(inputPath, 'utf8');
@@ -657,15 +729,32 @@ async function main() {
     }
   }
 
+  let metarStationIds;
+  if (!skipAwcStations) {
+    if (awcStationsPath) {
+      metarStationIds = parseAwcMetarStationsJson(await readFile(awcStationsPath, 'utf8'));
+    } else {
+      try {
+        metarStationIds = await fetchAwcMetarStationIds();
+      } catch (err) {
+        process.stderr.write(
+          `Warning: skipping AWC METAR station list (${err instanceof Error ? err.message : String(err)})\n`
+        );
+      }
+    }
+  }
+
   const payload = buildAirportsIndexFromCsv(
     csvText,
     undefined,
     runwaysByIdent,
     closedRunwaysByArptId,
-    publicAirportIds
+    publicAirportIds,
+    metarStationIds
   );
   const withRunways = payload.airports.filter((a) => a.runwayPairs?.length).length;
   const publicCount = payload.airports.filter((a) => a.publicUse).length;
+  const metarCount = payload.airports.filter((a) => a.hasMetar).length;
   const json = JSON.stringify(payload);
   await mkdir(dirname(outputPath), { recursive: true });
   await writeFile(outputPath, json, 'utf8');
@@ -673,7 +762,7 @@ async function main() {
   const rawKb = (Buffer.byteLength(json, 'utf8') / 1024).toFixed(1);
   const gzKb = (gzipSync(json).byteLength / 1024).toFixed(1);
   process.stdout.write(
-    `Wrote ${payload.airports.length.toLocaleString()} US airports (${publicCount.toLocaleString()} public-use, ${withRunways.toLocaleString()} with runway geometry) to ${outputPath} (${rawKb} KB raw, ${gzKb} KB gzip)\n`
+    `Wrote ${payload.airports.length.toLocaleString()} US airports (${publicCount.toLocaleString()} public-use, ${metarCount.toLocaleString()} METAR, ${withRunways.toLocaleString()} with runway geometry) to ${outputPath} (${rawKb} KB raw, ${gzKb} KB gzip)\n`
   );
 }
 

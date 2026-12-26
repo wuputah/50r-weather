@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildAirportsIndexFromCsv,
+  parseAwcMetarStationsJson,
   parseCsvLine,
   parseFaaClosedRunwaysCsv,
   parseFaaPublicAirportsCsv,
@@ -205,5 +206,33 @@ describe('airport index builder', () => {
     );
     expect(built.airports.find((a) => a.id === 'T82')?.publicUse).toBe(true);
     expect(built.airports.find((a) => a.id === 'XS09')?.publicUse).toBeUndefined();
+  });
+
+  it('marks hasMetar from AWC stations.cache.json siteType METAR entries', () => {
+    const awcJson = JSON.stringify([
+      { icaoId: 'KUUU', faaId: 'UUU', siteType: ['METAR'] },
+      { icaoId: 'KHYI', faaId: 'HYI', siteType: ['METAR', 'TAF'] },
+      { icaoId: 'XXXX', faaId: 'XXX', siteType: ['PIREP'] },
+    ]);
+    const metarIds = parseAwcMetarStationsJson(awcJson);
+    expect(metarIds.has('KUUU')).toBe(true);
+    expect(metarIds.has('UUU')).toBe(true);
+    expect(metarIds.has('XXXX')).toBe(false);
+
+    const airportsCsv = [
+      CSV_HEADER,
+      '20980,"KUUU","small_airport","Newport State Airport",41.5324,-71.2815,172,"NA","US","US-RI","Newport","no","KUUU","NPT","KUUU","UUU",,,',
+      '18868,"K50R","small_airport","Lockhart Municipal Airport",29.8503,-97.6724,532,"NA","US","US-TX","Lockhart","no",,,"K50R","50R",,,',
+    ].join('\n');
+    const built = buildAirportsIndexFromCsv(
+      airportsCsv,
+      '2026-12-25T23:00:00.000Z',
+      undefined,
+      undefined,
+      undefined,
+      metarIds
+    );
+    expect(built.airports.find((a) => a.id === 'KUUU')?.hasMetar).toBe(true);
+    expect(built.airports.find((a) => a.id === '50R')?.hasMetar).toBeUndefined();
   });
 });

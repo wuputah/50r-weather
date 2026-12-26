@@ -234,6 +234,7 @@ export interface ProjectedStation {
   cat: FlightCategory;
   color: string;
   isPublicNoMetar?: boolean;
+  hasMetar?: boolean;
   name?: string;
 }
 
@@ -520,8 +521,18 @@ function buildProjectedStations(
     const x = lonToWorldX(active.lon, world) - left;
     const y = latToWorldY(active.lat, world) - top;
     const cat = flightCat(m);
-    const color = !m ? '#ffdc83' : CAT_COLORS[cat] || '#aab5bf';
-    stations.push({ id: activeId, lat: active.lat, x, y, m, cat, color });
+    const color = !m ? (active.hasMetar ? '#aab5bf' : '#ffdc83') : CAT_COLORS[cat] || '#aab5bf';
+    stations.push({
+      id: activeId,
+      lat: active.lat,
+      x,
+      y,
+      m,
+      cat,
+      color,
+      hasMetar: active.hasMetar,
+      name: active.name,
+    });
   }
 
   for (const [icaoId, m] of latestByIcao) {
@@ -590,8 +601,9 @@ function buildProjectedStations(
         y,
         m: undefined,
         cat: 'Unknown',
-        color: '#ffdc83',
+        color: a.hasMetar ? '#aab5bf' : '#ffdc83',
         isPublicNoMetar: true,
+        hasMetar: a.hasMetar,
         name: a.name,
       });
     }

@@ -450,5 +450,30 @@ describe('radarMath activeAirport and hideStationIds support', () => {
     expect(t82Dot?.color).toBe('#ffdc83');
     expect(t82Dot?.isPublicNoMetar).toBe(true);
     expect(zoomedIn.stations.find((s) => s.id === 'XS09')).toBeUndefined();
+
+    // METAR-equipped airport with no fresh report (e.g. KUUU) stays gray (#aab5bf) whether active or inactive
+    const kuuu: AirportEntry = {
+      id: 'KUUU',
+      icaoId: 'KUUU',
+      faaId: 'UUU',
+      name: 'Newport State Airport, RI',
+      lat: 41.5324,
+      lon: -71.2815,
+      hasMetar: true,
+      publicUse: true,
+    };
+    const kuuuInactive = projectViewport(9, 41.5324, -71.2815, 800, 600, emptyCache, NOW_MS, {
+      airports: [kuuu],
+    }).stations.find((s) => s.id === 'KUUU');
+    expect(kuuuInactive?.color).toBe('#aab5bf');
+    expect(kuuuInactive?.hasMetar).toBe(true);
+
+    const kuuuActive = projectViewport(9, 41.5324, -71.2815, 800, 600, emptyCache, NOW_MS, {
+      activeAirport: kuuu,
+      airports: [kuuu],
+    }).stations.find((s) => s.id === 'KUUU');
+    expect(kuuuActive?.color).toBe('#aab5bf');
+    expect(kuuuActive?.hasMetar).toBe(true);
+    expect(kuuuActive?.name).toBe('Newport State Airport, RI');
   });
 });

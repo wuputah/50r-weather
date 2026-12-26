@@ -45,8 +45,8 @@ const AIRPORTS_INDEX_BASE_URL =
   (import.meta.env.VITE_AIRPORTS_INDEX_URL || '').trim() ||
   (API_BASE ? `${API_BASE}/api/airports-index` : '/api/airports-index');
 const AIRPORTS_INDEX_URL = AIRPORTS_INDEX_BASE_URL.includes('?')
-  ? `${AIRPORTS_INDEX_BASE_URL}&v=4`
-  : `${AIRPORTS_INDEX_BASE_URL}?v=4`;
+  ? `${AIRPORTS_INDEX_BASE_URL}&v=5`
+  : `${AIRPORTS_INDEX_BASE_URL}?v=5`;
 const METAR_DETAIL_URL =
   (import.meta.env.VITE_METAR_DETAIL_URL || '').trim() ||
   (API_BASE ? `${API_BASE}/api/metar` : '/api/metar');

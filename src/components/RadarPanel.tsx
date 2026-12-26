@@ -1775,7 +1775,7 @@ function StationTooltipContent({ hit }: { hit: Extract<HoveredRadarHit, { kind: 
       </>
     );
   }
-  if (s.isPublicNoMetar && !m) {
+  if (!m && !s.hasMetar) {
     return (
       <>
         <div className="tiphead">
@@ -1793,7 +1793,9 @@ function StationTooltipContent({ hit }: { hit: Extract<HoveredRadarHit, { kind: 
         <div className="tiphead">
           <b>{s.id}</b>
         </div>
-        <div className="tipmeta">Current METAR unavailable</div>
+        <div className="tipmeta">
+          {s.name ? `${s.name} • ` : ''}Current METAR unavailable
+        </div>
       </>
     );
   }
