@@ -150,34 +150,82 @@ function RunwayDiagramOverlay({
 
   const showAllLabels = expanded || pairs.length <= 3;
 
+  // Project first so we can measure perpendicular gaps between close parallel runways
+  const projected = pairs.map((pair, idx) => {
+    const pLe = proj(pair.leLat, pair.leLon);
+    const pHe = proj(pair.heLat, pair.heLon);
+    const dx = pHe.x - pLe.x;
+    const dy = pHe.y - pLe.y;
+    const len = Math.max(1e-3, Math.hypot(dx, dy));
+    return {
+      pair,
+      idx,
+      isActive: idx === activePairIndex,
+      pLe,
+      pHe,
+      dx,
+      dy,
+      len,
+      ux: dx / len,
+      uy: dy / len,
+      cx: (pLe.x + pHe.x) / 2,
+      cy: (pLe.y + pHe.y) / 2,
+      angleDeg: (Math.atan2(dy, dx) * 180) / Math.PI,
+    };
+  });
+
   // Draw secondary runways first so the best-wind runway always renders on top
-  const items = pairs
-    .map((pair, idx) => {
-      const isActive = idx === activePairIndex;
-      const pLe = proj(pair.leLat, pair.leLon);
-      const pHe = proj(pair.heLat, pair.heLon);
-      const dx = pHe.x - pLe.x;
-      const dy = pHe.y - pLe.y;
-      const len = Math.max(1e-3, Math.hypot(dx, dy));
-      const ux = dx / len;
-      const uy = dy / len;
-      const stripWidth = isActive ? (pairs.length > 4 ? 7 : 9) : pairs.length > 4 ? 3.5 : 5;
-      const labelPad = isActive ? (expanded ? 6.5 : 7.5) : expanded ? 5.5 : 6.5;
+  const items = projected
+    .map((it) => {
+      let minParallelGap = Infinity;
+      for (const other of projected) {
+        if (other.idx === it.idx) continue;
+        const hDiff = Math.abs(it.pair.leHdg - other.pair.leHdg) % 180;
+        if (Math.min(hDiff, 180 - hDiff) > 6) continue;
+        // Skip collinear/staggered runways whose projections don't overlap longitudinally
+        const relX = other.cx - it.cx;
+        const relY = other.cy - it.cy;
+        const along = Math.abs(relX * it.ux + relY * it.uy);
+        if (along > (it.len + other.len) / 2 + 2) continue;
+        const perp = Math.abs(relX * -it.uy + relY * it.ux);
+        if (perp < minParallelGap) minParallelGap = perp;
+      }
+
+      const baseSecondary = pairs.length > 4 ? 3.5 : 5;
+      const baseActive = pairs.length > 4 ? 7 : 9;
+      const stripWidth = it.isActive
+        ? Number.isFinite(minParallelGap)
+          ? Math.min(baseActive, Math.max(3.2, minParallelGap * 1.15))
+          : baseActive
+        : Number.isFinite(minParallelGap)
+          ? Math.min(baseSecondary, Math.max(1.2, minParallelGap * 0.56))
+          : baseSecondary;
+      const secondaryStroke = Number.isFinite(minParallelGap)
+        ? Math.max(0.55, Math.min(1.1, stripWidth * 0.3))
+        : 1.1;
+      const labelPad = it.isActive ? (expanded ? 6.5 : 7.5) : expanded ? 5.5 : 6.5;
+
       return {
-        pair,
-        idx,
-        isActive,
-        pLe,
-        pHe,
-        len,
-        cx: (pLe.x + pHe.x) / 2,
-        cy: (pLe.y + pHe.y) / 2,
-        angleDeg: (Math.atan2(dy, dx) * 180) / Math.PI,
+        pair: it.pair,
+        idx: it.idx,
+        isActive: it.isActive,
+        pLe: it.pLe,
+        pHe: it.pHe,
+        len: it.len,
+        cx: it.cx,
+        cy: it.cy,
+        angleDeg: it.angleDeg,
         stripWidth,
-        rx: isActive ? 1.6 : 0.8,
-        favoredSide: favoredRwy === pair.le ? ('le' as const) : favoredRwy === pair.he ? ('he' as const) : null,
-        leLabel: { text: pair.le, x: pLe.x - ux * labelPad, y: pLe.y - uy * labelPad },
-        heLabel: { text: pair.he, x: pHe.x + ux * labelPad, y: pHe.y + uy * labelPad },
+        secondaryStroke,
+        rx: it.isActive ? Math.min(1.6, stripWidth / 3) : Math.min(0.8, stripWidth / 2.2),
+        favoredSide:
+          favoredRwy === it.pair.le
+            ? ('le' as const)
+            : favoredRwy === it.pair.he
+              ? ('he' as const)
+              : null,
+        leLabel: { text: it.pair.le, x: it.pLe.x - it.ux * labelPad, y: it.pLe.y - it.uy * labelPad },
+        heLabel: { text: it.pair.he, x: it.pHe.x + it.ux * labelPad, y: it.pHe.y + it.uy * labelPad },
       };
     })
     .sort((a, b) => (a.isActive ? 1 : b.isActive ? -1 : 0));
@@ -238,7 +286,7 @@ function RunwayDiagramOverlay({
             rx={it.rx}
             fill="#324b78"
             stroke="#324b78"
-            strokeWidth={1.1}
+            strokeWidth={it.secondaryStroke}
           />
         </g>
       ))}
