@@ -1,0 +1,47 @@
+name: Update Airports Index
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/build-airports-index.mjs'
+      - '.github/workflows/update-airports-index.yml'
+  schedule:
+    # Weekly (Mondays 09:17 UTC) to pick up each 28-day FAA NASR cycle and OurAirports updates
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    name: Build & upload airports-index.json to R2
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: worker/pnpm-lock.yaml
+
+      - name: Install worker dependencies
+        run: pnpm --dir worker install --frozen-lockfile
+
+      - name: Build airports-index.json
+        run: pnpm airports:build
+
+      - name: Upload to Cloudflare R2
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: >-
+          pnpm --dir worker exec wrangler r2 object put
+          lfc-tv-weather/airports-index.json
+          --remote
+          --file ../data/airports-index.json
+          --content-type "application/json; charset=utf-8"
+          --cache-control "public, max-age=86400"

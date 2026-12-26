@@ -6,6 +6,7 @@ on:
     paths-ignore:
       - 'worker/**'
       - '.github/workflows/deploy-worker.yml'
+      - '.github/workflows/update-airports-index.yml'
       - '*.md'
   workflow_dispatch:
 
