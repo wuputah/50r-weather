@@ -8,6 +8,7 @@ import {
   type AirportRunwayPair,
 } from '~/config/station';
 import { isSolarNight } from '~/lib/solar';
+import { getTafConditionsAt, parseTafTimeline } from '~/lib/tafParser';
 import { fmt, fresh, localTime, num, tzAbbr } from '~/lib/time';
 import {
   classifyWeatherVisual,
@@ -595,6 +596,7 @@ export interface ForecastColumn {
   timestampMs: number;
   zoneAbbr: string;
   cells: ForecastCell[];
+  usedTafFallback?: boolean;
 }
 
 export function forecastBestRunway(
@@ -636,12 +638,14 @@ export function loadForecastColumns(
   hours = FORECAST_LOAD_HOURS,
   anchorMs = nowMs,
   runways: readonly AirportRunwayEnd[] = RUNWAY_ENDS,
-  timeZone?: string
+  timeZone?: string,
+  tafFallbackText?: string | null
 ): ForecastColumn[] | null {
   const gridObj = fresh(data, 'grid', 3600, nowMs);
   const g = gridObj?.properties;
   if (!g) return null;
   const zone = timeZone || gridObj?.timeZone || undefined;
+  const tafTimeline = tafFallbackText ? parseTafTimeline(tafFallbackText, anchorMs) : null;
 
   const props = g;
   function at(k: keyof NonNullable<typeof props>, t: number): number | null {
@@ -671,9 +675,31 @@ export function loadForecastColumns(
     const pop = at('probabilityOfPrecipitation', t);
     const temp = at('temperature', t);
 
-    const noCeiling = num(c) && c < 0;
-    const cf = num(c) && c >= 0 ? c / 0.3048 : null;
-    const vs = num(v) ? v / 1609.344 : null;
+    const tafAt =
+      tafTimeline && (!num(c) || !num(v)) ? getTafConditionsAt(tafTimeline, t) : null;
+
+    let noCeiling = num(c) && c < 0;
+    let cf = num(c) && c >= 0 ? c / 0.3048 : null;
+    let vs = num(v) ? v / 1609.344 : null;
+    let vsLabel: string | undefined;
+    let usedTafFallback = false;
+
+    if (!num(c) && tafAt && tafAt.ceilingFt !== null) {
+      usedTafFallback = true;
+      if (tafAt.ceilingFt < 0) {
+        noCeiling = true;
+        cf = null;
+      } else {
+        noCeiling = false;
+        cf = tafAt.ceilingFt;
+      }
+    }
+    if (!num(v) && tafAt && tafAt.visSm !== null) {
+      usedTafFallback = true;
+      vs = tafAt.visSm;
+      vsLabel = tafAt.visLabel;
+    }
+
     const windKt = num(w) ? Math.round(w * 0.539957) : null;
     const gustKt = num(gust) ? Math.round(gust * 0.539957) : null;
     const showGust = windKt !== null && gustKt !== null && gustKt - windKt >= 5;
@@ -687,6 +713,7 @@ export function loadForecastColumns(
     return {
       timestampMs: t,
       zoneAbbr: tzAbbr(t, zone),
+      ...(usedTafFallback ? { usedTafFallback: true } : {}),
       cells: [
         { text: localTime(t, zone) },
         { text: fc ? fc.toUpperCase() : '—', className: fc },
@@ -694,7 +721,7 @@ export function loadForecastColumns(
           text: noCeiling ? 'None' : num(cf) ? `${Math.round(cf / 100) * 100} ft` : '—',
           className: cc,
         },
-        { text: num(vs) ? vs.toFixed(1) : '—', className: vc },
+        { text: vsLabel ?? (num(vs) ? vs.toFixed(1) : '—'), className: vc },
         { text: windDir },
         { text: windSpeed },
         { text: forecastBestRunway(num(dir) ? dir : null, windKt, runways) },

@@ -920,6 +920,11 @@ function DashboardPage() {
                 anchorNowMs={forecastAnchorMs}
                 activeAirport={activeAirportWithZone}
                 timeZone={activeTimeZone}
+                tafFallback={
+                  activeTafOverride?.text
+                    ? { icaoId: activeTafOverride.icaoId, text: activeTafOverride.text }
+                    : undefined
+                }
               />
               <AdvisoriesSection
                 data={activeData}

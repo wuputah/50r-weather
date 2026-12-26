@@ -8,6 +8,7 @@ import {
   nextWholeHourMs,
   runwayPairsToEnds,
 } from '~/lib/aviation';
+import { fresh } from '~/lib/time';
 import type { WeatherCache } from '~/types/weather';
 
 interface ForecastSectionProps {
@@ -16,6 +17,10 @@ interface ForecastSectionProps {
   anchorNowMs?: number;
   activeAirport?: AirportEntry;
   timeZone?: string;
+  tafFallback?: {
+    icaoId?: string;
+    text?: string;
+  };
 }
 
 function formatForecastCellText(rowLabel: string, text: string): string {
@@ -43,9 +48,14 @@ export function ForecastSection({
   anchorNowMs = nowMs,
   activeAirport = HOME_AIRPORT,
   timeZone,
+  tafFallback,
 }: ForecastSectionProps) {
   const startHourMs = nextWholeHourMs(anchorNowMs);
   const gridEntry = data.grid;
+  const homeTafRaw = fresh(data, 'taf', 43200, nowMs);
+  const fallbackTafText =
+    tafFallback?.text?.trim() || (typeof homeTafRaw === 'string' ? homeTafRaw.trim() : '') || null;
+  const fallbackTafIcao = tafFallback?.icaoId || (typeof homeTafRaw === 'string' ? 'KAUS' : undefined);
   const runways = useMemo(
     () =>
       activeAirport.runwayPairs?.length
@@ -58,8 +68,22 @@ export function ForecastSection({
 
   // Load 7 hours ahead so top-of-hour rollover already has the next 6th column buffered.
   const loadedColumns = useMemo(
-    () => loadForecastColumns(data, nowMs, FORECAST_LOAD_HOURS, nowMs, runways, effectiveZone),
-    [data, gridEntry, nowMs, runways, effectiveZone]
+    () =>
+      loadForecastColumns(
+        data,
+        nowMs,
+        FORECAST_LOAD_HOURS,
+        nowMs,
+        runways,
+        effectiveZone,
+        fallbackTafText
+      ),
+    [data, gridEntry, nowMs, runways, effectiveZone, fallbackTafText]
+  );
+
+  const usedTafFallback = useMemo(
+    () => Boolean(loadedColumns?.some((col) => col.usedTafFallback)),
+    [loadedColumns]
   );
 
   const rows = useMemo(() => {
@@ -76,10 +100,21 @@ export function ForecastSection({
       FORECAST_DISPLAY_HOURS,
       anchorNowMs,
       runways,
-      effectiveZone
+      effectiveZone,
+      fallbackTafText
     );
     return forecastRowsFromColumns(fallbackCols, startHourMs, FORECAST_DISPLAY_HOURS, showBestRunway);
-  }, [loadedColumns, startHourMs, data, nowMs, anchorNowMs, runways, showBestRunway, effectiveZone]);
+  }, [
+    loadedColumns,
+    startHourMs,
+    data,
+    nowMs,
+    anchorNowMs,
+    runways,
+    showBestRunway,
+    effectiveZone,
+    fallbackTafText,
+  ]);
 
   const headerRow = rows?.[0];
   const bodyRows = rows?.slice(1) ?? [];
@@ -98,7 +133,10 @@ export function ForecastSection({
 
   return (
     <section>
-      <h2>Next 6 hours · NWS forecast</h2>
+      <h2>
+        Next 6 hours · NWS forecast
+        {usedTafFallback && fallbackTafIcao ? ` · Ceil/vis via TAF ${fallbackTafIcao}` : ''}
+      </h2>
       {!rows || !headerRow ? (
         isLoading ? (
           <table className="forecast forecast-skeleton" aria-busy="true" aria-label="Loading forecast">
