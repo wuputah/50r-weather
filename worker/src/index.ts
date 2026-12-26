@@ -5,6 +5,7 @@ import {
   FIELD_LON,
   WEATHER_FEED_KEYS,
   awcMetarJsonUrl,
+  awcTafBboxUrl,
   awcTafUrl,
   extractStationNamesFromSnapshot,
   isNum,
@@ -13,6 +14,7 @@ import {
   normalizeAwcMetarJson,
   parseMetarCsvAll,
   parseStationMetaJson,
+  selectNearestAwcTaf,
   validateConusMetarObservations,
   validateMetarObservations,
   type MetarObs,
@@ -664,8 +666,15 @@ async function handleMetarDetail(icaoParam: string | null): Promise<Response> {
   });
 }
 
-async function handleTafDetail(icaoParam: string | null): Promise<Response> {
-  if (!isValidIcaoId(icaoParam)) {
+async function handleTafDetail(searchParams: URLSearchParams): Promise<Response> {
+  const icaoParam = searchParams.get('id');
+  const latParam = searchParams.get('lat');
+  const lonParam = searchParams.get('lon');
+
+  const hasId = icaoParam !== null && icaoParam.trim() !== '';
+  const hasCoords = latParam !== null && lonParam !== null;
+
+  if (hasId && !isValidIcaoId(icaoParam)) {
     return new Response(JSON.stringify({ error: 'Invalid ICAO station id' }), {
       status: 400,
       headers: {
@@ -676,12 +685,55 @@ async function handleTafDetail(icaoParam: string | null): Promise<Response> {
     });
   }
 
-  const icaoId = icaoParam.trim().toUpperCase();
-  const res = await fetchUpstream(awcTafUrl(icaoId), 'text/plain');
-  const fetched = Date.now() / 1000;
-  const text = res.status === 204 ? '' : (await res.text()).replace(/\r\n/g, '\n').trim();
+  const lat = hasCoords ? Number(latParam) : NaN;
+  const lon = hasCoords ? Number(lonParam) : NaN;
+  const validCoords =
+    hasCoords &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lon >= -180 &&
+    lon <= 180;
 
-  return new Response(JSON.stringify({ icaoId, fetched, text }), {
+  if ((hasCoords && !validCoords) || (!hasId && !validCoords)) {
+    return new Response(JSON.stringify({ error: 'Invalid ICAO id or coordinates' }), {
+      status: 400,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        ...CORS_HEADERS,
+      },
+    });
+  }
+
+  let icaoId = hasId ? icaoParam!.trim().toUpperCase() : '';
+  let text = '';
+  let distanceNm: number | null = hasId ? 0 : null;
+  let isBorrowed = false;
+
+  if (hasId) {
+    const res = await fetchUpstream(awcTafUrl(icaoId), 'text/plain');
+    text = res.status === 204 ? '' : (await res.text()).replace(/\r\n/g, '\n').trim();
+  }
+
+  if (!text && validCoords) {
+    const bboxRes = await fetchUpstream(awcTafBboxUrl(lat, lon, 150), 'application/json');
+    if (bboxRes.status !== 204) {
+      const raw = await bboxRes.text();
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      const nearest = selectNearestAwcTaf(parsed, lat, lon, 150);
+      if (nearest) {
+        icaoId = nearest.icaoId;
+        text = nearest.text;
+        distanceNm = nearest.distanceNm;
+        isBorrowed = !hasId || nearest.icaoId !== icaoParam!.trim().toUpperCase();
+      }
+    }
+  }
+
+  const fetched = Date.now() / 1000;
+  return new Response(JSON.stringify({ icaoId, fetched, text, distanceNm, isBorrowed }), {
     status: 200,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
@@ -827,7 +879,6 @@ export default {
     }
 
     if (url.pathname === '/api/taf') {
-      const icaoParam = url.searchParams.get('id');
       const cache = (caches as unknown as { default: Cache }).default;
       const cacheKey = new Request(url.toString(), { method: 'GET' });
       const cached = await cache.match(cacheKey);
@@ -837,7 +888,7 @@ export default {
           : cached;
       }
       try {
-        const response = await handleTafDetail(icaoParam);
+        const response = await handleTafDetail(url.searchParams);
         if (response.ok) {
           ctx.waitUntil(cache.put(cacheKey, response.clone()));
         }

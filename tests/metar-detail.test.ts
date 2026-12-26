@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   awcMetarJsonUrl,
+  awcTafBboxUrl,
   awcTafUrl,
   isValidIcaoId,
   normalizeAwcMetarJson,
+  selectNearestAwcTaf,
 } from '~/server/metarDetail';
 import {
   awcMetarJsonUrl as workerAwcMetarJsonUrl,
+  awcTafBboxUrl as workerAwcTafBboxUrl,
   awcTafUrl as workerAwcTafUrl,
   isValidIcaoId as workerIsValidIcaoId,
   normalizeAwcMetarJson as workerNormalizeAwcMetarJson,
+  selectNearestAwcTaf as workerSelectNearestAwcTaf,
 } from '../worker/src/metar';
 import { resolveTafCandidates } from '~/lib/airportSearch';
 
@@ -56,6 +60,29 @@ describe('METAR detail validation & URL helpers', () => {
         'KHYI'
       )
     ).toEqual(['K84R', 'KHYI']);
+  });
+
+  it('selects the closest valid TAF inside the bbox around a non-TAF airport', () => {
+    const payload = [
+      { icaoId: 'KCLL', lat: 30.5912, lon: -96.3631, rawTAF: 'TAF KCLL 252320Z ...' },
+      { icaoId: 'KAUS', lat: 30.1831, lon: -97.6806, rawTAF: 'TAF KAUS 252320Z ...' },
+      { icaoId: 'KEMPTY', lat: 30.03, lon: -97.17, rawTAF: '' }, // skipped
+      { icaoId: 'KFAR', lat: 35.0, lon: -97.17, rawTAF: 'TAF KFAR ...' }, // > 150 NM
+    ];
+
+    expect(awcTafBboxUrl(30.0282, -97.167, 150)).toContain('https://aviationweather.gov/api/data/taf?bbox=');
+    expect(workerAwcTafBboxUrl(30.0282, -97.167, 150)).toBe(awcTafBboxUrl(30.0282, -97.167, 150));
+
+    for (const fn of [selectNearestAwcTaf, workerSelectNearestAwcTaf]) {
+      const nearest = fn(payload, 30.0282, -97.167, 150);
+      expect(nearest).not.toBeNull();
+      expect(nearest?.icaoId).toBe('KAUS');
+      expect(nearest?.text).toBe('TAF KAUS 252320Z ...');
+      expect(nearest?.distanceNm).toBeGreaterThan(20);
+      expect(nearest?.distanceNm).toBeLessThan(35);
+      expect(fn(payload, 30.0282, -97.167, 5)).toBeNull();
+      expect(fn([], 30.0282, -97.167, 150)).toBeNull();
+    }
   });
 
   it('normalizes AWC JSON records, detects VRB wind, deduplicates, and sorts newest first', () => {

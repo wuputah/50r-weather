@@ -13,6 +13,8 @@ interface RawReportsSectionProps {
   tafOverride?: {
     icaoId?: string;
     text?: string;
+    distanceNm?: number | null;
+    isBorrowed?: boolean;
     loading?: boolean;
     error?: string;
   };
@@ -77,13 +79,21 @@ export function RawReportsSection({
         ? 'Loading TAF…'
         : 'KAUS TAF unavailable';
 
+  const tafDistText =
+    usingOverride &&
+    typeof tafOverride.distanceNm === 'number' &&
+    Number.isFinite(tafOverride.distanceNm) &&
+    tafOverride.distanceNm >= 1
+      ? ` (${Math.round(tafOverride.distanceNm)} NM)`
+      : '';
   const tafSourceLabel =
     usingOverride &&
     tafOverride.icaoId &&
     taf &&
-    tafOverride.icaoId.toUpperCase() !== activeAirport.id.toUpperCase() &&
-    tafOverride.icaoId.toUpperCase() !== (activeAirport.icaoId || '').toUpperCase()
-      ? ` · TAF ${tafOverride.icaoId}`
+    (tafOverride.isBorrowed ||
+      (tafOverride.icaoId.toUpperCase() !== activeAirport.id.toUpperCase() &&
+        tafOverride.icaoId.toUpperCase() !== (activeAirport.icaoId || '').toUpperCase()))
+      ? ` · TAF ${tafOverride.icaoId}${tafDistText}`
       : '';
 
   return (

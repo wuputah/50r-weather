@@ -18,7 +18,6 @@ import {
   isHomeAirport,
   mergeMetarObservationsByKey,
   resolveActiveMetar,
-  resolveTafCandidates,
 } from '~/lib/airportSearch';
 import { getMockWeather } from '~/lib/mock';
 import { fresh } from '~/lib/time';
@@ -59,6 +58,8 @@ interface RemoteTafEntry {
   icaoId: string;
   text: string;
   fetched: number;
+  distanceNm?: number | null;
+  isBorrowed?: boolean;
   error?: string;
 }
 
@@ -639,23 +640,33 @@ function DashboardPage() {
       ? remoteMetarCache.fetched
       : activeData.metar?.fetched;
 
-  const tafCandidates = useMemo(
-    () => (isMock || isHome ? [] : resolveTafCandidates(activeAirport, resolvedMetar?.metar.icaoId)),
-    [isMock, isHome, activeAirport, resolvedMetar?.metar.icaoId]
-  );
-  const tafCacheKey = tafCandidates.join(',');
+  const tafPrimaryId = useMemo(() => {
+    if (isMock || isHome) return '';
+    const candidate = (activeAirport.icaoId || activeAirport.id).trim().toUpperCase();
+    return VALID_ICAO_RE.test(candidate) ? candidate : '';
+  }, [isMock, isHome, activeAirport.icaoId, activeAirport.id]);
 
-  // Fetch TAF on demand for non-home airports (tries selected ICAO first, then nearest METAR station)
+  const tafCacheKey =
+    isMock || isHome
+      ? ''
+      : `${tafPrimaryId}|${activeAirport.lat.toFixed(3)},${activeAirport.lon.toFixed(3)}`;
+
+  // Fetch TAF on demand for non-home airports; server falls back to closest TAF within 150 NM
   useEffect(() => {
     if (!tafCacheKey || burnIn.sleepActive) {
       setLoadingRemoteTaf(false);
       return;
     }
 
-    const candidates = tafCacheKey.split(',').filter(Boolean);
     let active = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let controller: AbortController | null = null;
+
+    const params = new URLSearchParams();
+    if (tafPrimaryId) params.set('id', tafPrimaryId);
+    params.set('lat', activeAirport.lat.toFixed(4));
+    params.set('lon', activeAirport.lon.toFixed(4));
+    const requestUrl = `${TAF_DETAIL_URL}?${params.toString()}`;
 
     const scheduleNext = (delayMs: number) => {
       if (!active) return;
@@ -675,37 +686,28 @@ function DashboardPage() {
       let nextDelayMs = TAF_CACHE_TTL_MS;
 
       try {
-        let found: RemoteTafEntry | null = null;
-        for (const id of candidates) {
-          const res = await fetch(`${TAF_DETAIL_URL}?id=${encodeURIComponent(id)}`, {
-            headers: { Accept: 'application/json' },
-            signal: ac.signal,
-          });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const payload = (await res.json()) as {
-            icaoId?: string;
-            fetched?: number;
-            text?: string;
-          };
-          const text = typeof payload.text === 'string' ? payload.text.trim() : '';
-          if (text) {
-            found = {
-              icaoId: (payload.icaoId || id).toUpperCase(),
-              text,
-              fetched:
-                typeof payload.fetched === 'number' && payload.fetched > 0
-                  ? payload.fetched
-                  : Date.now() / 1000,
-            };
-            break;
-          }
-        }
-
+        const res = await fetch(requestUrl, {
+          headers: { Accept: 'application/json' },
+          signal: ac.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = (await res.json()) as {
+          icaoId?: string;
+          fetched?: number;
+          text?: string;
+          distanceNm?: number | null;
+          isBorrowed?: boolean;
+        };
         if (active) {
-          const entry: RemoteTafEntry = found ?? {
-            icaoId: candidates[0] || activeAirport.id,
-            text: '',
-            fetched: Date.now() / 1000,
+          const entry: RemoteTafEntry = {
+            icaoId: (payload.icaoId || tafPrimaryId || activeAirport.id).toUpperCase(),
+            text: typeof payload.text === 'string' ? payload.text.trim() : '',
+            fetched:
+              typeof payload.fetched === 'number' && payload.fetched > 0
+                ? payload.fetched
+                : Date.now() / 1000,
+            distanceNm: payload.distanceNm ?? null,
+            isBorrowed: Boolean(payload.isBorrowed),
           };
           setRemoteTafByKey((prev) => ({ ...prev, [tafCacheKey]: entry }));
         }
@@ -719,7 +721,7 @@ function DashboardPage() {
             ...prev,
             [tafCacheKey]: existing
               ? { ...existing, error: message }
-              : { icaoId: candidates[0] || activeAirport.id, text: '', fetched: 0, error: message },
+              : { icaoId: tafPrimaryId || activeAirport.id, text: '', fetched: 0, error: message },
           };
         });
       } finally {
@@ -743,15 +745,18 @@ function DashboardPage() {
       controller?.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [tafCacheKey, activeAirport.id, burnIn.sleepActive]);
+  }, [tafCacheKey, tafPrimaryId, activeAirport.id, activeAirport.lat, activeAirport.lon, burnIn.sleepActive]);
 
+  const activeTafEntry = tafCacheKey ? remoteTafByKey[tafCacheKey] : undefined;
   const activeTafOverride =
     !isMock && !isHome && tafCacheKey
       ? {
-          icaoId: remoteTafByKey[tafCacheKey]?.icaoId ?? tafCandidates[0],
-          text: remoteTafByKey[tafCacheKey]?.text ?? '',
-          loading: loadingRemoteTaf && !remoteTafByKey[tafCacheKey]?.fetched,
-          error: remoteTafByKey[tafCacheKey]?.error,
+          icaoId: activeTafEntry?.icaoId ?? (tafPrimaryId || activeAirport.id),
+          text: activeTafEntry?.text ?? '',
+          distanceNm: activeTafEntry?.distanceNm ?? null,
+          isBorrowed: activeTafEntry?.isBorrowed ?? false,
+          loading: loadingRemoteTaf && !activeTafEntry?.fetched,
+          error: activeTafEntry?.error,
         }
       : undefined;
 

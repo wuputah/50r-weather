@@ -24,6 +24,78 @@ export function awcTafUrl(icaoId: string): string {
   return `${AWC_TAF_API_URL}?ids=${encodeURIComponent(clean)}`;
 }
 
+function calcDistanceNm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * toRad;
+  const dLon = (lon2 - lon1) * toRad;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
+  return 2 * 3440.065 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function awcTafBboxUrl(lat: number, lon: number, radiusNm = 150): string {
+  const latPad = radiusNm / 60;
+  const minLat = Math.max(-90, lat - latPad);
+  const maxLat = Math.min(90, lat + latPad);
+  const maxLatRad = (Math.max(Math.abs(minLat), Math.abs(maxLat)) * Math.PI) / 180;
+  const lonPad = radiusNm / (60 * Math.max(0.1, Math.cos(maxLatRad)));
+  const minLon = Math.max(-180, lon - lonPad);
+  const maxLon = Math.min(180, lon + lonPad);
+  const bbox = [minLat, minLon, maxLat, maxLon].map((n) => n.toFixed(4)).join(',');
+  return `${AWC_TAF_API_URL}?bbox=${bbox}&format=json`;
+}
+
+export interface NearestTafResult {
+  icaoId: string;
+  text: string;
+  distanceNm: number;
+}
+
+export function selectNearestAwcTaf(
+  payload: unknown,
+  lat: number,
+  lon: number,
+  maxRadiusNm = 150
+): NearestTafResult | null {
+  if (!Array.isArray(payload)) return null;
+
+  let best: NearestTafResult | null = null;
+  let bestIssueMs = -Infinity;
+
+  for (const item of payload) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const icaoId = typeof rec.icaoId === 'string' ? rec.icaoId.trim().toUpperCase() : '';
+    const rawTaf = typeof rec.rawTAF === 'string' ? rec.rawTAF.replace(/\r\n/g, '\n').trim() : '';
+    if (!VALID_ICAO_RE.test(icaoId) || !rawTaf) continue;
+    if (!isFiniteNum(rec.lat) || !isFiniteNum(rec.lon)) continue;
+
+    const dist = calcDistanceNm(lat, lon, rec.lat, rec.lon);
+    if (dist > maxRadiusNm) continue;
+
+    const issueMs =
+      typeof rec.issueTime === 'string'
+        ? Date.parse(rec.issueTime)
+        : isFiniteNum(rec.issueTime)
+          ? rec.issueTime > 1e12
+            ? rec.issueTime
+            : rec.issueTime * 1000
+          : -Infinity;
+
+    if (
+      !best ||
+      dist < best.distanceNm - 1e-6 ||
+      (Math.abs(dist - best.distanceNm) <= 1e-6 && issueMs > bestIssueMs)
+    ) {
+      best = { icaoId, text: rawTaf, distanceNm: Math.round(dist * 10) / 10 };
+      bestIssueMs = Number.isFinite(issueMs) ? issueMs : -Infinity;
+    }
+  }
+
+  return best;
+}
+
 export function normalizeAwcMetarJson(payload: unknown): MetarObservation[] {
   if (!Array.isArray(payload)) return [];
 
