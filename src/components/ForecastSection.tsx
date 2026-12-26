@@ -6,6 +6,7 @@ import {
   forecastRowsFromColumns,
   loadForecastColumns,
   nextWholeHourMs,
+  runwayPairsToEnds,
 } from '~/lib/aviation';
 import type { WeatherCache } from '~/types/weather';
 
@@ -45,7 +46,13 @@ export function ForecastSection({
 }: ForecastSectionProps) {
   const startHourMs = nextWholeHourMs(anchorNowMs);
   const gridEntry = data.grid;
-  const runways = activeAirport.runways ?? [];
+  const runways = useMemo(
+    () =>
+      activeAirport.runwayPairs?.length
+        ? runwayPairsToEnds(activeAirport.runwayPairs)
+        : (activeAirport.runways ?? []),
+    [activeAirport.runwayPairs, activeAirport.runways]
+  );
   const showBestRunway = runways.length > 0;
   const effectiveZone = timeZone ?? activeAirport.timeZone;
 

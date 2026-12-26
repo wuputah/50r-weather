@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   buildAirportsIndexFromCsv,
   parseCsvLine,
+  parseFaaClosedRunwaysCsv,
+  parseRunwaysCsv,
 } from '../scripts/build-airports-index.mjs';
 
 const CSV_HEADER =
@@ -82,5 +84,91 @@ describe('airport index builder', () => {
     const seaplane = result.airports.find((a) => a.id === 'S01')!;
     expect(seaplane.elevFt).toBeUndefined();
     expect(seaplane.priority).toBe(6);
+  });
+
+  it('parses runways.csv, skips closed/helipad rows, sorts longest first, and attaches to airports', () => {
+    const rwysCsv = [
+      '"id","airport_ref","airport_ident","length_ft","width_ft","surface","lighted","closed","le_ident","le_latitude_deg","le_longitude_deg","le_elevation_ft","le_heading_degT","le_displaced_threshold_ft","he_ident","he_latitude_deg","he_longitude_deg","he_elevation_ft","he_heading_degT","he_displaced_threshold_ft"',
+      '1,18868,"K50R",4001,75,"ASP",1,0,"18",29.8558006,-97.6722031,532,182,,"36",29.8448009,-97.6725998,524,2,',
+      '2,20107,"KHYI",5601,100,"ASP",1,0,"13",29.896999,-97.870003,593,132.9,,"31",29.8866,-97.857101,574,312.9,',
+      '3,20107,"KHYI",6330,100,"ASP",1,0,"08",29.8918,-97.877098,588,87.8,,"26",29.8925,-97.857101,580,267.8,',
+      // Closed runway skipped
+      '4,3754,"KORD",10005,150,"ASP",1,1,"14L",42.0024,-87.9154,653,140,,"32R",41.9814,-87.8917,648,320,',
+      // Open parallel runway kept
+      '5,3754,"KORD",13000,150,"CON",1,0,"10L",41.969002,-87.931503,672,90,,"28R",41.969101,-87.883698,651,270,',
+      // Helipad skipped
+      '6,6523,"00A",80,80,"ASPH-G",1,0,"H1",,,,,,,,,,,',
+      // Blank threshold coords/headings skipped (Number('') must not become 0)
+      '7,6524,"00AL",2100,60,"TURF",0,0,"01",,,,,"19",,,,,',
+      // Missing reciprocal heading derived from the other end (like KDFW 18L/36R)
+      '8,3488,"KDFW",13401,150,"CON",1,0,"18L",32.915798,-97.050697,602,180,,"36R",32.879002,-97.050903,575,,',
+    ].join('\n');
+
+    const map = parseRunwaysCsv(rwysCsv);
+    expect(map.has('00A')).toBe(false);
+    expect(map.has('00AL')).toBe(false);
+    expect(map.get('KDFW')?.[0]).toMatchObject({ le: '18L', leHdg: 180, he: '36R', heHdg: 0 });
+    expect(map.get('KORD')).toHaveLength(1);
+    expect(map.get('KORD')?.[0].le).toBe('10L');
+    expect(map.get('KORD')?.[0].he).toBe('28R');
+
+    const khyiRwys = map.get('KHYI')!;
+    expect(khyiRwys).toHaveLength(2);
+    // Longest first
+    expect(khyiRwys[0].le).toBe('08');
+    expect(khyiRwys[0].lengthFt).toBe(6330);
+    expect(khyiRwys[1].le).toBe('13');
+
+    const airportsCsv = [
+      CSV_HEADER,
+      '18868,"K50R","small_airport","Lockhart Municipal Airport",29.8503,-97.6724,532,"NA","US","US-TX","Lockhart","no",,,"K50R","50R",,,',
+      '20107,"KHYI","medium_airport","San Marcos Regional Airport",29.8927,-97.863,597,"NA","US","US-TX","San Marcos","no",,,"KHYI","HYI",,,',
+    ].join('\n');
+
+    const built = buildAirportsIndexFromCsv(airportsCsv, '2026-12-25T23:00:00.000Z', map);
+    expect(built.airports.find((a) => a.id === '50R')?.runwayPairs).toHaveLength(1);
+    expect(built.airports.find((a) => a.id === 'KHYI')?.runwayPairs).toHaveLength(2);
+  });
+
+  it('filters indefinitely/permanently closed runways from FAA APT_RMK.csv remarks', () => {
+    const rmkCsv = [
+      '"EFF_DATE","SITE_NO","SITE_TYPE_CODE","STATE_CODE","ARPT_ID","CITY","COUNTRY_CODE","LEGACY_ELEMENT_NUMBER","TAB_NAME","REF_COL_NAME","ELEMENT","REF_COL_SEQ_NO","REMARK"',
+      '"2026/12/24","23373.2","A","TX","EDC","AUSTIN","US","A30-16/34","RUNWAY","RWY_ID","16/34",1,"CLSD INDEFLY."',
+      '"2026/12/24","24445.","A","TX","ORG","ORANGE","US","A30-13/31","RUNWAY","RWY_ID","13/31",1,"RWY 13/31 CLSD PERM."',
+      // Partial length closure should NOT drop the whole runway
+      '"2026/12/24","24500.","A","TX","PYX","PERRYTON","US","A31-04/22","RUNWAY","RWY_LEN","04/22",1,"SOUTH 1000 FT CLSD INDEFLY."',
+      // Operational restriction containing CLSD should NOT drop the runway
+      '"2026/12/24","23663.","A","TX","DFW","DALLAS-FORT WORTH","US","A30-13L/31R","RUNWAY","RWY_ID","13L/31R",1,"CLSD 0000-0600 TO NOISE ABATEMENT."',
+      // Leading-zero normalization (6R/24L matches 06R/24L)
+      '"2026/12/24","03800.8","A","GA","LHW","HINESVILLE","US","A30-06R/24L","RUNWAY","RWY_ID","6R/24L",1,"CLSD INDEFLY."',
+    ].join('\n');
+
+    const closed = parseFaaClosedRunwaysCsv(rmkCsv);
+    expect(closed.get('EDC')?.has('16/34')).toBe(true);
+    expect(closed.get('ORG')?.has('13/31')).toBe(true);
+    expect(closed.get('LHW')?.has('06R/24L')).toBe(true);
+    expect(closed.has('PYX')).toBe(false);
+    expect(closed.has('DFW')).toBe(false);
+
+    const rwysCsv = [
+      '"id","airport_ref","airport_ident","length_ft","width_ft","surface","lighted","closed","le_ident","le_latitude_deg","le_longitude_deg","le_elevation_ft","le_heading_degT","le_displaced_threshold_ft","he_ident","he_latitude_deg","he_longitude_deg","he_elevation_ft","he_heading_degT","he_displaced_threshold_ft"',
+      '270861,45955,"KEDC",6025,100,"ASPH-G",1,0,"13",30.403601,-97.573502,620,131,600,"31",30.392599,-97.559097,597,311,',
+      '270862,45955,"KEDC",1550,25,"ASPH-F",0,0,"16",30.3971,-97.5674,615,166,,"34",30.393,-97.5662,599,346,',
+    ].join('\n');
+    const airportsCsv = [
+      CSV_HEADER,
+      '45955,"KEDC","medium_airport","Austin Executive Airport",30.398,-97.5669,620,"NA","US","US-TX","Austin","no",,,"KEDC","EDC",,,',
+    ].join('\n');
+
+    const built = buildAirportsIndexFromCsv(
+      airportsCsv,
+      '2026-12-25T23:00:00.000Z',
+      parseRunwaysCsv(rwysCsv),
+      closed
+    );
+    const kedc = built.airports.find((a) => a.id === 'KEDC')!;
+    expect(kedc.runwayPairs).toHaveLength(1);
+    expect(kedc.runwayPairs?.[0].le).toBe('13');
+    expect(kedc.runwayPairs?.[0].he).toBe('31');
   });
 });

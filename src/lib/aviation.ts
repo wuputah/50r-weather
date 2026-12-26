@@ -5,6 +5,7 @@ import {
   PRIMARY_METAR_PRIORITY,
   RUNWAY_ENDS,
   type AirportRunwayEnd,
+  type AirportRunwayPair,
 } from '~/config/station';
 import { isSolarNight } from '~/lib/solar';
 import { fmt, fresh, localTime, num, tzAbbr } from '~/lib/time';
@@ -388,8 +389,9 @@ export function formatWindReadout(m: MetarObservation | null | undefined): strin
 }
 
 export interface RunwayCardModel {
-  rwy: number;
+  rwy: number | string;
   label: string;
+  lengthFt?: number;
   preferred?: boolean;
   favored?: boolean;
   statusOnly?: 'CALM' | 'VARIABLE' | 'UNAVAILABLE';
@@ -404,6 +406,114 @@ export interface RunwayCardModel {
   gustText?: string;
 }
 
+export function runwayPairsToEnds(pairs: readonly AirportRunwayPair[]): AirportRunwayEnd[] {
+  const ends: AirportRunwayEnd[] = [];
+  for (const p of pairs) {
+    ends.push({
+      rwy: p.le,
+      headingTrue: p.leHdg,
+      preferredCalm: p.preferredCalm === p.le,
+      lengthFt: p.lengthFt,
+    });
+    ends.push({
+      rwy: p.he,
+      headingTrue: p.heHdg,
+      preferredCalm: p.preferredCalm === p.he,
+      lengthFt: p.lengthFt,
+    });
+  }
+  return ends;
+}
+
+export interface SelectedRunwayPair {
+  pair: AirportRunwayPair;
+  pairIndex: number;
+  favoredRwy: string | null;
+  preferredRwy: string | null;
+  ends: [AirportRunwayEnd, AirportRunwayEnd];
+}
+
+/**
+ * Selects the single best-wind runway pair for an airport:
+ * - Active wind: highest headwind component, tie-breaking by lowest crosswind then longest runway.
+ * - Calm / variable / missing wind: `preferredCalm` if defined, else longest runway.
+ */
+export function selectActiveRunwayPair(
+  pairs: readonly AirportRunwayPair[],
+  m: MetarObservation | null | undefined
+): SelectedRunwayPair | null {
+  if (!pairs.length) return null;
+
+  const pairToSelected = (idx: number, favoredRwy: string | null): SelectedRunwayPair => {
+    const pair = pairs[idx];
+    return {
+      pair,
+      pairIndex: idx,
+      favoredRwy,
+      preferredRwy: pair.preferredCalm ?? null,
+      ends: [
+        {
+          rwy: pair.le,
+          headingTrue: pair.leHdg,
+          preferredCalm: pair.preferredCalm === pair.le,
+          lengthFt: pair.lengthFt,
+        },
+        {
+          rwy: pair.he,
+          headingTrue: pair.heHdg,
+          preferredCalm: pair.preferredCalm === pair.he,
+          lengthFt: pair.lengthFt,
+        },
+      ],
+    };
+  };
+
+  const hasWind = m?.wspd !== 0 && m?.wdir !== 'VRB' && num(m?.wdir) && num(m?.wspd);
+  if (!hasWind) {
+    const prefIdx = pairs.findIndex((p) => Boolean(p.preferredCalm));
+    if (prefIdx >= 0) return pairToSelected(prefIdx, null);
+    let longestIdx = 0;
+    for (let i = 1; i < pairs.length; i++) {
+      if ((pairs[i].lengthFt ?? 0) > (pairs[longestIdx].lengthFt ?? 0)) {
+        longestIdx = i;
+      }
+    }
+    return pairToSelected(longestIdx, null);
+  }
+
+  let bestIdx = 0;
+  let bestRwy = pairs[0].le;
+  let bestHw = -Infinity;
+  let bestXw = Infinity;
+  let bestLen = -1;
+
+  for (let i = 0; i < pairs.length; i++) {
+    const p = pairs[i];
+    const len = p.lengthFt ?? 0;
+    for (const end of [
+      { rwy: p.le, hdg: p.leHdg },
+      { rwy: p.he, hdg: p.heHdg },
+    ]) {
+      const a = (((m!.wdir as number) - end.hdg) * Math.PI) / 180;
+      const hw = Math.round((m!.wspd as number) * Math.cos(a));
+      const xw = Math.round((m!.wspd as number) * Math.abs(Math.sin(a)));
+      if (
+        hw > bestHw ||
+        (hw === bestHw && xw < bestXw) ||
+        (hw === bestHw && xw === bestXw && len > bestLen)
+      ) {
+        bestIdx = i;
+        bestRwy = end.rwy;
+        bestHw = hw;
+        bestXw = xw;
+        bestLen = len;
+      }
+    }
+  }
+
+  return pairToSelected(bestIdx, bestHw >= 2 ? bestRwy : null);
+}
+
 export function computeRunwayCards(
   m: MetarObservation | null | undefined,
   runways: readonly AirportRunwayEnd[] = RUNWAY_ENDS
@@ -415,18 +525,19 @@ export function computeRunwayCards(
   const vrb = !calm && m?.wdir === 'VRB';
   const calmOrVariable = calm || vrb;
 
-  const cards: RunwayCardModel[] = runways.map(({ rwy, headingTrue, preferredCalm }) => {
+  const cards: RunwayCardModel[] = runways.map(({ rwy, headingTrue, preferredCalm, lengthFt }) => {
     const label = `RWY ${rwy}`;
     if (calmOrVariable) {
       return {
         rwy,
         label,
+        ...(lengthFt ? { lengthFt } : {}),
         preferred: preferredCalm,
         statusOnly: calm ? 'CALM' : 'VARIABLE',
       };
     }
     if (!num(m?.wdir) || !num(m?.wspd)) {
-      return { rwy, label, statusOnly: 'UNAVAILABLE' };
+      return { rwy, label, ...(lengthFt ? { lengthFt } : {}), statusOnly: 'UNAVAILABLE' };
     }
 
     const a = ((m.wdir - headingTrue) * Math.PI) / 180;
@@ -444,6 +555,7 @@ export function computeRunwayCards(
     return {
       rwy,
       label,
+      ...(lengthFt ? { lengthFt } : {}),
       favored: H >= 2 && !tailwind,
       headwindKt: H,
       tailwind,
@@ -493,13 +605,29 @@ export function forecastBestRunway(
   if (!runways.length) return '—';
   if (windKt === 0) return 'Calm';
   if (!num(windKt) || !num(windDirTrue)) return '—';
+
+  let bestRwy: string | null = null;
+  let bestHw = -Infinity;
+  let bestXw = Infinity;
+  let bestLen = -1;
+
   for (const r of runways) {
-    const hw = Math.round(
-      windKt * Math.cos(((windDirTrue - r.headingTrue) * Math.PI) / 180)
-    );
-    if (hw >= 2) return String(r.rwy);
+    const a = ((windDirTrue - r.headingTrue) * Math.PI) / 180;
+    const hw = Math.round(windKt * Math.cos(a));
+    const xw = Math.round(windKt * Math.abs(Math.sin(a)));
+    const len = r.lengthFt ?? 0;
+    if (
+      hw > bestHw ||
+      (hw === bestHw && xw < bestXw) ||
+      (hw === bestHw && xw === bestXw && len > bestLen)
+    ) {
+      bestRwy = String(r.rwy);
+      bestHw = hw;
+      bestXw = xw;
+      bestLen = len;
+    }
   }
-  return 'Neither';
+  return bestHw >= 2 && bestRwy ? bestRwy : 'Neither';
 }
 
 export function loadForecastColumns(

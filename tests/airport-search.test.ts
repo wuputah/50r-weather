@@ -10,7 +10,7 @@ import {
   resolveActiveMetar,
   searchAirports,
 } from '~/lib/airportSearch';
-import { computeRunwayCards, densityAltitude } from '~/lib/aviation';
+import { computeRunwayCards, densityAltitude, forecastBestRunway, selectActiveRunwayPair } from '~/lib/aviation';
 import {
   declutterStations,
   findHoveredTarget,
@@ -216,8 +216,41 @@ describe('parameterized aviation, advisories, and solar helpers', () => {
     expect(computeRunwayCards(obs).cards.map((c) => c.rwy)).toEqual([18, 36]);
     expect(computeRunwayCards(obs, []).cards).toEqual([]);
     expect(
-      computeRunwayCards(obs, [{ rwy: 17, headingTrue: 175 }]).cards.map((c) => c.rwy)
-    ).toEqual([17]);
+      computeRunwayCards(obs, [{ rwy: '17L', headingTrue: 175, lengthFt: 8500 }]).cards.map((c) => c.rwy)
+    ).toEqual(['17L']);
+  });
+
+  it('selects best-wind runway pair across multi-runway airports and falls back to preferredCalm or longest', () => {
+    const khyiPairs = [
+      { le: '08', leLat: 29.8918, leLon: -97.8771, leHdg: 87.8, he: '26', heLat: 29.8925, heLon: -97.8571, heHdg: 267.8, lengthFt: 6330 },
+      { le: '13', leLat: 29.897, leLon: -97.87, leHdg: 132.9, he: '31', heLat: 29.8866, heLon: -97.8571, heHdg: 312.9, lengthFt: 5601 },
+      { le: '17', leLat: 29.9017, leLon: -97.8577, leHdg: 177.9, he: '35', heLat: 29.8874, heLon: -97.8571, heHdg: 357.9, lengthFt: 5214 },
+    ];
+
+    // Wind from 140 -> 13/31 wins with favored 13
+    const se = selectActiveRunwayPair(khyiPairs, makeMetar({ icaoId: 'KHYI', wdir: 140, wspd: 12 }));
+    expect(se?.pair.le).toBe('13');
+    expect(se?.favoredRwy).toBe('13');
+
+    // Wind from 270 -> 08/26 wins with favored 26
+    const w = selectActiveRunwayPair(khyiPairs, makeMetar({ icaoId: 'KHYI', wdir: 270, wspd: 15 }));
+    expect(w?.pair.he).toBe('26');
+    expect(w?.favoredRwy).toBe('26');
+
+    // Calm wind without preferredCalm -> longest runway (08/26)
+    const calm = selectActiveRunwayPair(khyiPairs, makeMetar({ icaoId: 'KHYI', wdir: 0, wspd: 0 }));
+    expect(calm?.pair.le).toBe('08');
+    expect(calm?.favoredRwy).toBeNull();
+    expect(calm?.preferredRwy).toBeNull();
+
+    // Forecast best runway supports alphanumeric designators
+    expect(
+      forecastBestRunway(175, 12, [
+        { rwy: '08', headingTrue: 88, lengthFt: 6330 },
+        { rwy: '17L', headingTrue: 178, lengthFt: 5214 },
+        { rwy: '35R', headingTrue: 358, lengthFt: 5214 },
+      ])
+    ).toBe('17L');
   });
 
   it('uses provided elevFt in densityAltitude and returns null when elevFt is null', () => {

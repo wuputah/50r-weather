@@ -56,7 +56,7 @@ const WEATHER_EDGE_CACHE_TTL_SEC = 60;
 const WEATHER_CRON_INTERVAL_SEC = 300;
 const TAF_CONUS_REFRESH_INTERVAL_SEC = 900;
 const TAF_CONUS_EDGE_CACHE_TTL_SEC = 300;
-const AIRPORTS_INDEX_CACHE_TTL_SEC = 86_400;
+const AIRPORTS_INDEX_CACHE_TTL_SEC = 300;
 const METAR_DETAIL_CACHE_TTL_SEC = 60;
 const TAF_DETAIL_CACHE_TTL_SEC = 300;
 const TRAFFIC_CACHE_TTL_SEC = 10;
@@ -813,7 +813,7 @@ async function handleTafsConus(env: Env, request: Request): Promise<Response> {
   });
 }
 
-async function handleAirportsIndex(env: Env): Promise<Response> {
+async function handleAirportsIndex(env: Env, request: Request): Promise<Response> {
   const obj = await env.WEATHER_BUCKET.get(AIRPORTS_INDEX_OBJECT_KEY);
   if (!obj) {
     return new Response(
@@ -829,13 +829,24 @@ async function handleAirportsIndex(env: Env): Promise<Response> {
     );
   }
 
+  const etag = obj.httpEtag;
+  const baseHeaders: Record<string, string> = {
+    'Cache-Control': `public, max-age=${AIRPORTS_INDEX_CACHE_TTL_SEC}`,
+    ...(etag ? { ETag: etag } : {}),
+    'X-Source': 'r2',
+    ...CORS_HEADERS,
+  };
+
+  const ifNoneMatch = request.headers.get('If-None-Match');
+  if (etag && ifNoneMatch && ifNoneMatch.split(',').some((t) => t.trim() === etag || t.trim() === '*')) {
+    return new Response(null, { status: 304, headers: baseHeaders });
+  }
+
   return new Response(await obj.text(), {
     status: 200,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': `public, max-age=${AIRPORTS_INDEX_CACHE_TTL_SEC}`,
-      'X-Source': 'r2',
-      ...CORS_HEADERS,
+      ...baseHeaders,
     },
   });
 }
@@ -1041,7 +1052,7 @@ export default {
               ? await handleMetarsConus(env)
               : url.pathname === '/api/tafs-conus'
                 ? await handleTafsConus(env, request)
-                : await handleAirportsIndex(env);
+                : await handleAirportsIndex(env, request);
         return request.method === 'HEAD'
           ? new Response(null, { status: response.status, headers: response.headers })
           : response;

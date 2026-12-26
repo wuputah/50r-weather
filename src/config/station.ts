@@ -1,7 +1,21 @@
 export interface AirportRunwayEnd {
-  rwy: number;
+  rwy: number | string;
   headingTrue: number;
   preferredCalm?: boolean;
+  lengthFt?: number;
+}
+
+export interface AirportRunwayPair {
+  le: string;
+  leLat: number;
+  leLon: number;
+  leHdg: number;
+  he: string;
+  heLat: number;
+  heLon: number;
+  heHdg: number;
+  lengthFt?: number;
+  preferredCalm?: string;
 }
 
 export interface AirportEntry {
@@ -16,6 +30,7 @@ export interface AirportEntry {
   priority?: number;
   metarPriority?: readonly string[];
   runways?: readonly AirportRunwayEnd[];
+  runwayPairs?: readonly AirportRunwayPair[];
   timeZone?: string;
   supportsTraffic?: boolean;
 }
@@ -38,8 +53,23 @@ export const LOCAL_TIMEZONE = 'America/Chicago';
 export const PRIMARY_METAR_PRIORITY = ['KHYI', 'KAUS', 'KBAZ'] as const;
 
 export const RUNWAY_ENDS: readonly AirportRunwayEnd[] = [
-  { rwy: 18, headingTrue: 182, preferredCalm: true },
-  { rwy: 36, headingTrue: 2, preferredCalm: false },
+  { rwy: 18, headingTrue: 182, preferredCalm: true, lengthFt: 4001 },
+  { rwy: 36, headingTrue: 2, preferredCalm: false, lengthFt: 4001 },
+] as const;
+
+export const HOME_RUNWAY_PAIRS: readonly AirportRunwayPair[] = [
+  {
+    le: '18',
+    leLat: 29.8558,
+    leLon: -97.6722,
+    leHdg: 182,
+    he: '36',
+    heLat: 29.8448,
+    heLon: -97.6726,
+    heHdg: 2,
+    lengthFt: 4001,
+    preferredCalm: '18',
+  },
 ] as const;
 
 export const HOME_AIRPORT: AirportEntry = {
@@ -53,6 +83,7 @@ export const HOME_AIRPORT: AirportEntry = {
   priority: 0,
   metarPriority: PRIMARY_METAR_PRIORITY,
   runways: RUNWAY_ENDS,
+  runwayPairs: HOME_RUNWAY_PAIRS,
   timeZone: LOCAL_TIMEZONE,
   supportsTraffic: true,
 };

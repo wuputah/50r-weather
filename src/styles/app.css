@@ -252,6 +252,12 @@ header {
   gap: .25em;
 }
 
+.rwy-len {
+  font-weight: 500;
+  font-size: .86em;
+  color: var(--text-muted);
+}
+
 #clock {
   display: inline-flex;
   align-items: center;

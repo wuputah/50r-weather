@@ -1,10 +1,16 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { readFile, writeFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 export const AIRPORTS_CSV_URL =
   'https://davidmegginson.github.io/ourairports-data/airports.csv';
+export const RUNWAYS_CSV_URL =
+  'https://davidmegginson.github.io/ourairports-data/runways.csv';
+export const FAA_NASR_INDEX_URL =
+  'https://www.faa.gov/air_traffic/flight_info/aeronav/aero_data/NASR_Subscription/';
 export const DEFAULT_OUTPUT_PATH = resolve(process.cwd(), 'data/airports-index.json');
 export const ALLOWED_AIRPORT_TYPES = new Set([
   'large_airport',
@@ -17,6 +23,8 @@ const FOUR_LETTER_RE = /^[A-Z]{4}$/;
 const US_K_ALNUM_RE = /^K(?=[A-Z0-9]{3}$)(?=.*\d)/;
 const THREE_CHAR_ALNUM_DIGIT_RE = /^(?=[A-Z0-9]{3}$)(?=.*\d)/;
 const VALID_CODE_RE = /^[A-Z0-9]{3,7}$/;
+const VALID_RUNWAY_IDENT_RE = /^(?:0?[1-9]|[12]\d|3[0-6])[LCR]?$/;
+const MAX_RUNWAYS_PER_AIRPORT = 10;
 
 /**
  * Parses a single RFC-4180 CSV line (handles quoted commas and escaped `""` quotes).
@@ -79,6 +87,14 @@ function round4(n) {
   return Math.round(n * 10000) / 10000;
 }
 
+function round5(n) {
+  return Math.round(n * 100000) / 100000;
+}
+
+function round1(n) {
+  return Math.round(n * 10) / 10;
+}
+
 function cleanCode(raw) {
   const s = (raw || '').trim().toUpperCase();
   return VALID_CODE_RE.test(s) ? s : '';
@@ -100,10 +116,270 @@ function airportPriority(type, scheduledService) {
   }
 }
 
+function parseFiniteNumber(raw) {
+  if (raw === undefined || raw === null) return NaN;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return NaN;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : NaN;
+}
+
 /**
- * Converts OurAirports `airports.csv` text into a compact array of US AirportEntry objects.
+ * Parses OurAirports `runways.csv` into a Map of `airport_ident -> AirportRunwayPair[]`,
+ * keeping open numeric runways with valid true headings and distinct threshold coordinates.
  */
-export function buildAirportsIndexFromCsv(csvText, generatedAt = new Date().toISOString()) {
+export function parseRunwaysCsv(runwaysCsvText) {
+  const lines = runwaysCsvText.split(/\r?\n/);
+  const headerLine = lines[0];
+  if (!headerLine) {
+    throw new Error('Invalid runways CSV: empty file');
+  }
+
+  const header = parseCsvLine(headerLine);
+  const col = (name) => header.indexOf(name);
+  const idxIdent = col('airport_ident');
+  const idxLen = col('length_ft');
+  const idxClosed = col('closed');
+  const idxLeIdent = col('le_ident');
+  const idxLeLat = col('le_latitude_deg');
+  const idxLeLon = col('le_longitude_deg');
+  const idxLeHdg = col('le_heading_degT');
+  const idxHeIdent = col('he_ident');
+  const idxHeLat = col('he_latitude_deg');
+  const idxHeLon = col('he_longitude_deg');
+  const idxHeHdg = col('he_heading_degT');
+
+  if (
+    idxIdent < 0 ||
+    idxClosed < 0 ||
+    idxLeIdent < 0 ||
+    idxLeLat < 0 ||
+    idxLeLon < 0 ||
+    idxLeHdg < 0 ||
+    idxHeIdent < 0 ||
+    idxHeLat < 0 ||
+    idxHeLon < 0 ||
+    idxHeHdg < 0
+  ) {
+    throw new Error('Invalid runways CSV: missing required columns');
+  }
+
+  const byIdent = new Map();
+
+  for (let i = 1; i < lines.length; i++) {
+    const rawLine = lines[i];
+    if (!rawLine) continue;
+
+    const cols = parseCsvLine(rawLine);
+    if ((cols[idxClosed] || '').trim() === '1') continue;
+
+    const airportIdent = (cols[idxIdent] || '').trim().toUpperCase();
+    if (!airportIdent) continue;
+
+    const le = (cols[idxLeIdent] || '').trim().toUpperCase();
+    const he = (cols[idxHeIdent] || '').trim().toUpperCase();
+    if (!VALID_RUNWAY_IDENT_RE.test(le) || !VALID_RUNWAY_IDENT_RE.test(he)) continue;
+
+    const leLat = parseFiniteNumber(cols[idxLeLat]);
+    const leLon = parseFiniteNumber(cols[idxLeLon]);
+    const rawLeHdg = parseFiniteNumber(cols[idxLeHdg]);
+    const heLat = parseFiniteNumber(cols[idxHeLat]);
+    const heLon = parseFiniteNumber(cols[idxHeLon]);
+    const rawHeHdg = parseFiniteNumber(cols[idxHeHdg]);
+    if (
+      !Number.isFinite(leLat) ||
+      !Number.isFinite(leLon) ||
+      !Number.isFinite(heLat) ||
+      !Number.isFinite(heLon)
+    ) {
+      continue;
+    }
+    const leHdg = Number.isFinite(rawLeHdg)
+      ? rawLeHdg
+      : Number.isFinite(rawHeHdg)
+        ? (rawHeHdg + 180) % 360
+        : NaN;
+    const heHdg = Number.isFinite(rawHeHdg)
+      ? rawHeHdg
+      : Number.isFinite(rawLeHdg)
+        ? (rawLeHdg + 180) % 360
+        : NaN;
+    if (!Number.isFinite(leHdg) || !Number.isFinite(heHdg)) {
+      continue;
+    }
+    if (Math.hypot(heLat - leLat, heLon - leLon) <= 1e-4) {
+      continue;
+    }
+
+    const lenRaw = idxLen >= 0 ? cols[idxLen] : '';
+    const lenNum = lenRaw !== '' && lenRaw !== undefined ? Number(lenRaw) : NaN;
+    const lengthFt = Number.isFinite(lenNum) && lenNum > 0 ? Math.round(lenNum) : undefined;
+
+    const pair = {
+      le,
+      leLat: round5(leLat),
+      leLon: round5(leLon),
+      leHdg: round1(leHdg),
+      he,
+      heLat: round5(heLat),
+      heLon: round5(heLon),
+      heHdg: round1(heHdg),
+      ...(lengthFt !== undefined ? { lengthFt } : {}),
+    };
+
+    let list = byIdent.get(airportIdent);
+    if (!list) {
+      list = [];
+      byIdent.set(airportIdent, list);
+    }
+    list.push(pair);
+  }
+
+  for (const [ident, list] of byIdent) {
+    list.sort((a, b) => (b.lengthFt ?? 0) - (a.lengthFt ?? 0));
+    if (list.length > MAX_RUNWAYS_PER_AIRPORT) {
+      byIdent.set(ident, list.slice(0, MAX_RUNWAYS_PER_AIRPORT));
+    }
+  }
+
+  return byIdent;
+}
+
+const PERM_CLOSED_REMARK_RE =
+  /\b(?:CLSD|CLOSED)\s+(?:INDEFLY|INDEFINITELY|PERM(?:ANENTLY)?)\b|\b(?:PERM(?:ANENTLY)?|INDEFLY|INDEFINITELY)\s+(?:CLSD|CLOSED)\b/i;
+const PARTIAL_CLOSURE_REMARK_RE = /\b(?:EXCEPT|PORTION|FT\s+(?:OF|CLSD|CLOSED))\b/i;
+
+function normalizeRunwayEndIdent(raw) {
+  const clean = (raw || '').trim().toUpperCase();
+  const match = clean.match(/^(\d{1,2})([LCR]?)$/);
+  if (!match) return clean;
+  return `${match[1].padStart(2, '0')}${match[2]}`;
+}
+
+export function runwayPairKey(le, he) {
+  const a = normalizeRunwayEndIdent(le);
+  const b = normalizeRunwayEndIdent(he);
+  return a <= b ? `${a}/${b}` : `${b}/${a}`;
+}
+
+/**
+ * Parses FAA NASR `APT_RMK.csv` and returns a Map of `ARPT_ID -> Set<canonicalPairKey>`
+ * for runways marked indefinitely or permanently closed (`CLSD INDEFLY`, `CLSD PERM`, etc.).
+ */
+export function parseFaaClosedRunwaysCsv(rmkCsvText) {
+  const lines = rmkCsvText.split(/\r?\n/);
+  const headerLine = lines[0];
+  if (!headerLine) {
+    throw new Error('Invalid APT_RMK CSV: empty file');
+  }
+
+  const header = parseCsvLine(headerLine);
+  const col = (name) => header.indexOf(name);
+  const idxArptId = col('ARPT_ID');
+  const idxTab = col('TAB_NAME');
+  const idxRefCol = col('REF_COL_NAME');
+  const idxElement = col('ELEMENT');
+  const idxRemark = col('REMARK');
+  if (idxArptId < 0 || idxTab < 0 || idxRefCol < 0 || idxElement < 0 || idxRemark < 0) {
+    throw new Error('Invalid APT_RMK CSV: missing required columns');
+  }
+
+  const closedByArpt = new Map();
+  for (let i = 1; i < lines.length; i++) {
+    const rawLine = lines[i];
+    if (!rawLine) continue;
+    // Fast pre-filter before full CSV parsing
+    if (!rawLine.includes('"RUNWAY"') || !/(?:CLSD|CLOSED)/i.test(rawLine)) continue;
+
+    const cols = parseCsvLine(rawLine);
+    if ((cols[idxTab] || '').trim().toUpperCase() !== 'RUNWAY') continue;
+    if ((cols[idxRefCol] || '').trim().toUpperCase() !== 'RWY_ID') continue;
+
+    const remark = (cols[idxRemark] || '').trim();
+    if (!PERM_CLOSED_REMARK_RE.test(remark) || PARTIAL_CLOSURE_REMARK_RE.test(remark)) continue;
+
+    const arptId = (cols[idxArptId] || '').trim().toUpperCase();
+    const element = (cols[idxElement] || '').trim().toUpperCase();
+    const parts = element.split('/');
+    if (!arptId || parts.length !== 2) continue;
+
+    const key = runwayPairKey(parts[0], parts[1]);
+    let set = closedByArpt.get(arptId);
+    if (!set) {
+      set = new Set();
+      closedByArpt.set(arptId, set);
+    }
+    set.add(key);
+  }
+
+  return closedByArpt;
+}
+
+async function fetchFaaClosedRunways() {
+  const indexRes = await fetch(FAA_NASR_INDEX_URL, {
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+  });
+  if (!indexRes.ok) {
+    throw new Error(`HTTP ${indexRes.status} fetching FAA NASR index`);
+  }
+  const indexHtml = await indexRes.text();
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const cycles = [...indexHtml.matchAll(/NASR_Subscription\/(\d{4}-\d{2}-\d{2})/g)]
+    .map((m) => m[1])
+    .filter((d) => d <= todayIso)
+    .sort()
+    .reverse();
+  const activeCycle = cycles[0];
+  if (!activeCycle) {
+    throw new Error('Could not find active FAA NASR cycle link');
+  }
+
+  const cycleRes = await fetch(`${FAA_NASR_INDEX_URL}${activeCycle}`, {
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+  });
+  if (!cycleRes.ok) {
+    throw new Error(`HTTP ${cycleRes.status} fetching FAA NASR cycle ${activeCycle}`);
+  }
+  const cycleHtml = await cycleRes.text();
+  const zipUrl = cycleHtml.match(
+    /https:\/\/nfdc\.faa\.gov\/webContent\/28DaySub\/[^"'<>\s]+APT_CSV\.zip/
+  )?.[0];
+  if (!zipUrl) {
+    throw new Error(`Could not find APT_CSV.zip URL for cycle ${activeCycle}`);
+  }
+
+  process.stdout.write(`Downloading ${zipUrl} (FAA closed-runway remarks) ...\n`);
+  const zipRes = await fetch(zipUrl, {
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+  });
+  if (!zipRes.ok) {
+    throw new Error(`HTTP ${zipRes.status} downloading ${zipUrl}`);
+  }
+
+  const dir = await mkdtemp(join(tmpdir(), 'lfc-tv-nasr-'));
+  const zipPath = join(dir, 'APT_CSV.zip');
+  try {
+    await writeFile(zipPath, Buffer.from(await zipRes.arrayBuffer()));
+    const rmkCsvText = execFileSync('unzip', ['-p', zipPath, 'APT_RMK.csv'], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    return parseFaaClosedRunwaysCsv(rmkCsvText);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Converts OurAirports `airports.csv` (and optional `runways.csv` + FAA closed-runway remarks)
+ * into a compact array of US AirportEntry objects.
+ */
+export function buildAirportsIndexFromCsv(
+  csvText,
+  generatedAt = new Date().toISOString(),
+  runwaysByIdent,
+  closedRunwaysByArptId
+) {
   const lines = csvText.split(/\r?\n/);
   const headerLine = lines[0];
   if (!headerLine) {
@@ -180,9 +456,8 @@ export function buildAirportsIndexFromCsv(csvText, generatedAt = new Date().toIS
 
     const region = idxRegion >= 0 ? (cols[idxRegion] || '').trim().toUpperCase() : '';
     const state = region.startsWith('US-') && region.length === 5 ? region.slice(3) : '';
-    const name = state && !rawName.toUpperCase().endsWith(`, ${state}`)
-      ? `${rawName}, ${state}`
-      : rawName;
+    const name =
+      state && !rawName.toUpperCase().endsWith(`, ${state}`) ? `${rawName}, ${state}` : rawName;
 
     const elevRaw = idxElev >= 0 ? cols[idxElev] : '';
     const elevNum = elevRaw !== '' && elevRaw !== undefined ? Number(elevRaw) : NaN;
@@ -193,6 +468,25 @@ export function buildAirportsIndexFromCsv(csvText, generatedAt = new Date().toIS
       idxScheduled >= 0 ? (cols[idxScheduled] || '').trim().toLowerCase() : ''
     );
 
+    const rawRunwayPairs = runwaysByIdent
+      ? runwaysByIdent.get(ident) ||
+        runwaysByIdent.get(icaoId) ||
+        runwaysByIdent.get(id) ||
+        undefined
+      : undefined;
+
+    const closedSet = closedRunwaysByArptId
+      ? closedRunwaysByArptId.get(faaId) ||
+        closedRunwaysByArptId.get(id) ||
+        closedRunwaysByArptId.get(icaoId) ||
+        (icaoId.startsWith('K') ? closedRunwaysByArptId.get(icaoId.slice(1)) : undefined)
+      : undefined;
+
+    const runwayPairs =
+      rawRunwayPairs && closedSet
+        ? rawRunwayPairs.filter((p) => !closedSet.has(runwayPairKey(p.le, p.he)))
+        : rawRunwayPairs;
+
     const entry = {
       id,
       ...(icaoId ? { icaoId } : {}),
@@ -202,6 +496,7 @@ export function buildAirportsIndexFromCsv(csvText, generatedAt = new Date().toIS
       lon: round4(lon),
       ...(elevFt !== undefined ? { elevFt } : {}),
       priority,
+      ...(runwayPairs?.length ? { runwayPairs } : {}),
     };
 
     const prev = byId.get(id);
@@ -220,20 +515,33 @@ export function buildAirportsIndexFromCsv(csvText, generatedAt = new Date().toIS
 
 function parseArgs(argv) {
   let inputPath = null;
+  let runwaysPath = null;
+  let faaRemarksPath = null;
+  let skipRunways = false;
+  let skipFaaRemarks = false;
   let outputPath = DEFAULT_OUTPUT_PATH;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--input' && argv[i + 1]) {
       inputPath = resolve(process.cwd(), argv[++i]);
+    } else if (arg === '--runways' && argv[i + 1]) {
+      runwaysPath = resolve(process.cwd(), argv[++i]);
+    } else if (arg === '--faa-remarks' && argv[i + 1]) {
+      faaRemarksPath = resolve(process.cwd(), argv[++i]);
+    } else if (arg === '--no-runways') {
+      skipRunways = true;
+    } else if (arg === '--no-faa-remarks') {
+      skipFaaRemarks = true;
     } else if (arg === '--out' && argv[i + 1]) {
       outputPath = resolve(process.cwd(), argv[++i]);
     }
   }
-  return { inputPath, outputPath };
+  return { inputPath, runwaysPath, faaRemarksPath, skipRunways, skipFaaRemarks, outputPath };
 }
 
 async function main() {
-  const { inputPath, outputPath } = parseArgs(process.argv.slice(2));
+  const { inputPath, runwaysPath, faaRemarksPath, skipRunways, skipFaaRemarks, outputPath } =
+    parseArgs(process.argv.slice(2));
   let csvText;
   if (inputPath) {
     csvText = await readFile(inputPath, 'utf8');
@@ -248,7 +556,46 @@ async function main() {
     csvText = await res.text();
   }
 
-  const payload = buildAirportsIndexFromCsv(csvText);
+  let runwaysByIdent;
+  if (!skipRunways) {
+    let runwaysCsvText;
+    if (runwaysPath) {
+      runwaysCsvText = await readFile(runwaysPath, 'utf8');
+    } else {
+      process.stdout.write(`Downloading ${RUNWAYS_CSV_URL} ...\n`);
+      const res = await fetch(RUNWAYS_CSV_URL, {
+        headers: { 'User-Agent': 'LFC-TV airport index builder' },
+      });
+      if (!res.ok) {
+        throw new Error(`Failed to download runways.csv: HTTP ${res.status} ${res.statusText}`);
+      }
+      runwaysCsvText = await res.text();
+    }
+    runwaysByIdent = parseRunwaysCsv(runwaysCsvText);
+  }
+
+  let closedRunwaysByArptId;
+  if (!skipRunways && !skipFaaRemarks) {
+    if (faaRemarksPath) {
+      closedRunwaysByArptId = parseFaaClosedRunwaysCsv(await readFile(faaRemarksPath, 'utf8'));
+    } else {
+      try {
+        closedRunwaysByArptId = await fetchFaaClosedRunways();
+      } catch (err) {
+        process.stderr.write(
+          `Warning: skipping FAA closed-runway remarks (${err instanceof Error ? err.message : String(err)})\n`
+        );
+      }
+    }
+  }
+
+  const payload = buildAirportsIndexFromCsv(
+    csvText,
+    undefined,
+    runwaysByIdent,
+    closedRunwaysByArptId
+  );
+  const withRunways = payload.airports.filter((a) => a.runwayPairs?.length).length;
   const json = JSON.stringify(payload);
   await mkdir(dirname(outputPath), { recursive: true });
   await writeFile(outputPath, json, 'utf8');
@@ -256,7 +603,7 @@ async function main() {
   const rawKb = (Buffer.byteLength(json, 'utf8') / 1024).toFixed(1);
   const gzKb = (gzipSync(json).byteLength / 1024).toFixed(1);
   process.stdout.write(
-    `Wrote ${payload.airports.length.toLocaleString()} US airports to ${outputPath} (${rawKb} KB raw, ${gzKb} KB gzip)\n`
+    `Wrote ${payload.airports.length.toLocaleString()} US airports (${withRunways.toLocaleString()} with runway geometry) to ${outputPath} (${rawKb} KB raw, ${gzKb} KB gzip)\n`
   );
 }
 

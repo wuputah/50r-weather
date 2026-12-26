@@ -40,9 +40,12 @@ const METAR_CONUS_URL =
 const TAFS_CONUS_URL =
   (import.meta.env.VITE_TAFS_CONUS_URL || '').trim() ||
   (API_BASE ? `${API_BASE}/api/tafs-conus` : '/api/tafs-conus');
-const AIRPORTS_INDEX_URL =
+const AIRPORTS_INDEX_BASE_URL =
   (import.meta.env.VITE_AIRPORTS_INDEX_URL || '').trim() ||
   (API_BASE ? `${API_BASE}/api/airports-index` : '/api/airports-index');
+const AIRPORTS_INDEX_URL = AIRPORTS_INDEX_BASE_URL.includes('?')
+  ? `${AIRPORTS_INDEX_BASE_URL}&v=3`
+  : `${AIRPORTS_INDEX_BASE_URL}?v=3`;
 const METAR_DETAIL_URL =
   (import.meta.env.VITE_METAR_DETAIL_URL || '').trim() ||
   (API_BASE ? `${API_BASE}/api/metar` : '/api/metar');
@@ -660,6 +663,24 @@ function DashboardPage() {
     [localReports, conusReports, extraAirports]
   );
 
+  // If the user selected an airport before airports-index.json loaded, pick up runwayPairs/elevFt once available
+  const resolvedActiveAirport = useMemo(() => {
+    if (isHome) return activeAirport;
+    const matchKey = (activeAirport.icaoId || activeAirport.id).toUpperCase();
+    const fromIndex = airportIndex.find(
+      (a) => (a.icaoId || a.id).toUpperCase() === matchKey || a.id.toUpperCase() === activeAirport.id.toUpperCase()
+    );
+    if (!fromIndex) return activeAirport;
+    return {
+      ...fromIndex,
+      ...activeAirport,
+      elevFt: activeAirport.elevFt ?? fromIndex.elevFt,
+      runways: activeAirport.runways ?? fromIndex.runways,
+      runwayPairs: activeAirport.runwayPairs ?? fromIndex.runwayPairs,
+      timeZone: activeAirport.timeZone ?? fromIndex.timeZone,
+    };
+  }, [activeAirport, airportIndex, isHome]);
+
   const metarByIcao = useMemo(() => {
     const map = new Map<string, MetarObservation>();
     const combined = mergeMetarObservationsByKey(localReports, conusReports, remoteMetarCache?.data);
@@ -798,13 +819,13 @@ function DashboardPage() {
       : undefined;
 
   const forecastAnchorMs = Math.floor(clockNowMs / 3600000) * 3600000;
-  const activeTimeZone = activeAirport.timeZone || activeData.grid?.data?.timeZone;
+  const activeTimeZone = resolvedActiveAirport.timeZone || activeData.grid?.data?.timeZone;
   const activeAirportWithZone = useMemo(
     () =>
-      activeTimeZone && activeTimeZone !== activeAirport.timeZone
-        ? { ...activeAirport, timeZone: activeTimeZone }
-        : activeAirport,
-    [activeAirport, activeTimeZone]
+      activeTimeZone && activeTimeZone !== resolvedActiveAirport.timeZone
+        ? { ...resolvedActiveAirport, timeZone: activeTimeZone }
+        : resolvedActiveAirport,
+    [resolvedActiveAirport, activeTimeZone]
   );
 
   return (

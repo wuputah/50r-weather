@@ -61,6 +61,7 @@ function mergeAirportEntry(prev: AirportEntry | undefined, next: AirportEntry): 
           : next.priority,
     metarPriority: prev.metarPriority ?? next.metarPriority,
     runways: prev.runways ?? next.runways,
+    runwayPairs: prev.runwayPairs ?? next.runwayPairs,
     timeZone: prev.timeZone ?? next.timeZone,
     supportsTraffic: prev.supportsTraffic ?? next.supportsTraffic,
   };
@@ -76,6 +77,7 @@ function mergeAirportEntry(prev: AirportEntry | undefined, next: AirportEntry): 
       priority: HOME_AIRPORT.priority,
       metarPriority: HOME_AIRPORT.metarPriority,
       runways: HOME_AIRPORT.runways,
+      runwayPairs: HOME_AIRPORT.runwayPairs,
       timeZone: HOME_AIRPORT.timeZone,
       supportsTraffic: HOME_AIRPORT.supportsTraffic,
     };

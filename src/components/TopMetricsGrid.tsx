@@ -1,5 +1,5 @@
 import { Tile } from '~/components/Tile';
-import { HOME_AIRPORT, type AirportEntry } from '~/config/station';
+import { HOME_AIRPORT, type AirportEntry, type AirportRunwayPair } from '~/config/station';
 import {
   classifyWindSeverity,
   computeRunwayCards,
@@ -8,6 +8,7 @@ import {
   parseClouds,
   relativeHumidity,
   resolveWeatherTile,
+  selectActiveRunwayPair,
   windReadoutColor,
   windSeverityArrowColor,
   windSeverityReadoutColor,
@@ -48,6 +49,235 @@ function RunwayArrow({ dir }: { dir: 'up' | 'down' | 'left' | 'right' }) {
     >
       <path d="M2 5.75h6.5V2.8L14.2 8l-5.7 5.2v-2.95H2z" />
     </svg>
+  );
+}
+
+function SingleRunwayDiagram({
+  rwy0,
+  rwy1,
+  rotationDeg,
+  favoredRwy,
+}: {
+  rwy0: string | number;
+  rwy1: string | number;
+  rotationDeg: number;
+  favoredRwy: string | number | null;
+}) {
+  const labelColor = (rwy: string | number) =>
+    favoredRwy === rwy ? '#ffffff' : favoredRwy !== null ? '#7f99b0' : '#d8e6f3';
+
+  return (
+    <g transform={`rotate(${rotationDeg} 60 60)`}>
+      <rect x="52" y="29" width="16" height="62" rx="2" fill="#213863" stroke="#6f8ec2" />
+      {favoredRwy === rwy0 && (
+        <rect x="52.5" y="29.5" width="15" height="2.2" rx="1" fill="#00c853" />
+      )}
+      {favoredRwy === rwy1 && (
+        <rect x="52.5" y="88.3" width="15" height="2.2" rx="1" fill="#00c853" />
+      )}
+      <path d="M60 45V75" stroke="rgba(220, 234, 246, 0.55)" strokeWidth="1.2" strokeDasharray="4 4" />
+      <g fontSize="10.5" fontWeight="bold" textAnchor="middle" dominantBaseline="central">
+        <text
+          x="60"
+          y="38.5"
+          fill={labelColor(rwy0)}
+          transform={`rotate(${-rotationDeg} 60 38.5)`}
+        >
+          {rwy0}
+        </text>
+        <text
+          x="60"
+          y="81.5"
+          fill={labelColor(rwy1)}
+          transform={`rotate(${-rotationDeg} 60 81.5)`}
+        >
+          {rwy1}
+        </text>
+      </g>
+    </g>
+  );
+}
+
+function pointToSegmentDist(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function RunwayDiagramOverlay({
+  pairs,
+  activePairIndex,
+  favoredRwy,
+}: {
+  pairs: readonly AirportRunwayPair[];
+  activePairIndex: number;
+  favoredRwy: string | null;
+}) {
+  const lats = pairs.flatMap((p) => [p.leLat, p.heLat]);
+  const lons = pairs.flatMap((p) => [p.leLon, p.heLon]);
+  const midLat = (Math.min(...lats) + Math.max(...lats)) / 2;
+  const midLon = (Math.min(...lons) + Math.max(...lons)) / 2;
+  const cosLat = Math.max(0.1, Math.cos((midLat * Math.PI) / 180));
+
+  const rawMaxR = Math.max(
+    1e-6,
+    ...pairs.flatMap((p) => [
+      Math.hypot((p.leLon - midLon) * cosLat, p.leLat - midLat),
+      Math.hypot((p.heLon - midLon) * cosLat, p.heLat - midLat),
+    ])
+  );
+  // Keep multi-runway endpoints and outside labels inside the wind-arrow tip radius (33.5px)
+  const scale = 23 / rawMaxR;
+  const proj = (lat: number, lon: number) => ({
+    x: 60 + (lon - midLon) * cosLat * scale,
+    y: 60 - (lat - midLat) * scale,
+  });
+
+  const showAllLabels = pairs.length <= 3;
+
+  // Draw secondary runways first so the best-wind runway always renders on top
+  const items = pairs
+    .map((pair, idx) => {
+      const isActive = idx === activePairIndex;
+      const pLe = proj(pair.leLat, pair.leLon);
+      const pHe = proj(pair.heLat, pair.heLon);
+      const dx = pHe.x - pLe.x;
+      const dy = pHe.y - pLe.y;
+      const len = Math.max(1e-3, Math.hypot(dx, dy));
+      const ux = dx / len;
+      const uy = dy / len;
+      const stripWidth = isActive ? (pairs.length > 4 ? 7 : 9) : pairs.length > 4 ? 3.5 : 5;
+      const labelPad = isActive ? 7.5 : 6.5;
+      return {
+        pair,
+        idx,
+        isActive,
+        pLe,
+        pHe,
+        len,
+        cx: (pLe.x + pHe.x) / 2,
+        cy: (pLe.y + pHe.y) / 2,
+        angleDeg: (Math.atan2(dy, dx) * 180) / Math.PI,
+        stripWidth,
+        rx: isActive ? 1.6 : 0.8,
+        favoredSide: favoredRwy === pair.le ? ('le' as const) : favoredRwy === pair.he ? ('he' as const) : null,
+        leLabel: { text: pair.le, x: pLe.x - ux * labelPad, y: pLe.y - uy * labelPad },
+        heLabel: { text: pair.he, x: pHe.x + ux * labelPad, y: pHe.y + uy * labelPad },
+      };
+    })
+    .sort((a, b) => (a.isActive ? 1 : b.isActive ? -1 : 0));
+
+  const activeItem = items.find((it) => it.isActive);
+  const placedLabels: Array<{ x: number; y: number }> = [];
+  if (activeItem) {
+    placedLabels.push(activeItem.leLabel, activeItem.heLabel);
+  }
+  const canPlaceSecondaryLabel = (lbl: { x: number; y: number }) => {
+    if (!showAllLabels) return false;
+    if (
+      activeItem &&
+      pointToSegmentDist(
+        lbl.x,
+        lbl.y,
+        activeItem.pLe.x,
+        activeItem.pLe.y,
+        activeItem.pHe.x,
+        activeItem.pHe.y
+      ) <
+        activeItem.stripWidth / 2 + 5.5
+    ) {
+      return false;
+    }
+    if (placedLabels.some((p) => Math.hypot(lbl.x - p.x, lbl.y - p.y) < 12)) {
+      return false;
+    }
+    placedLabels.push(lbl);
+    return true;
+  };
+
+  return (
+    <g>
+      {items.map((it) => {
+        const labelColor = (rwy: string) => {
+          if (favoredRwy === rwy) return '#ffffff';
+          if (it.isActive) return it.favoredSide ? '#7f99b0' : '#d8e6f3';
+          return '#718bb5';
+        };
+        const showLe = it.isActive || canPlaceSecondaryLabel(it.leLabel);
+        const showHe = it.isActive || canPlaceSecondaryLabel(it.heLabel);
+
+        return (
+          <g key={`${it.pair.le}-${it.pair.he}-${it.idx}`}>
+            <g transform={`translate(${it.cx} ${it.cy}) rotate(${it.angleDeg})`}>
+              <rect
+                x={-it.len / 2}
+                y={-it.stripWidth / 2}
+                width={it.len}
+                height={it.stripWidth}
+                rx={it.rx}
+                fill={it.isActive ? '#213863' : '#152748'}
+                stroke={it.isActive ? '#6f8ec2' : '#324b78'}
+                strokeWidth={it.isActive ? 0.9 : 0.5}
+              />
+              {it.isActive && it.len > 14 && (
+                <line
+                  x1={-it.len / 2 + 5}
+                  y1={0}
+                  x2={it.len / 2 - 5}
+                  y2={0}
+                  stroke="rgba(220, 234, 246, 0.55)"
+                  strokeWidth={1}
+                  strokeDasharray="3.2 3.2"
+                />
+              )}
+              {it.favoredSide && (
+                <line
+                  x1={it.favoredSide === 'le' ? -it.len / 2 + 1.4 : it.len / 2 - 1.4}
+                  y1={-it.stripWidth / 2 + 1.1}
+                  x2={it.favoredSide === 'le' ? -it.len / 2 + 1.4 : it.len / 2 - 1.4}
+                  y2={it.stripWidth / 2 - 1.1}
+                  stroke="#00c853"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                />
+              )}
+            </g>
+            {(showLe || showHe) && (
+              <g
+                fontSize={it.isActive ? 8.2 : 6.6}
+                fontWeight={it.isActive ? 'bold' : '600'}
+                textAnchor="middle"
+                dominantBaseline="central"
+                stroke="#06112b"
+                strokeWidth={2.2}
+                paintOrder="stroke"
+              >
+                {showLe && (
+                  <text x={it.leLabel.x} y={it.leLabel.y} fill={labelColor(it.pair.le)}>
+                    {it.leLabel.text}
+                  </text>
+                )}
+                {showHe && (
+                  <text x={it.heLabel.x} y={it.heLabel.y} fill={labelColor(it.pair.he)}>
+                    {it.heLabel.text}
+                  </text>
+                )}
+              </g>
+            )}
+          </g>
+        );
+      })}
+    </g>
   );
 }
 
@@ -103,9 +333,12 @@ export function TopMetricsGrid({
     : 'Observation unavailable';
 
   const windReadout = formatWindReadout(metar);
-  const runways = activeAirport.runways ?? [];
-  const hasRunways = runways.length >= 2;
-  const { cards, calmOrVariable } = computeRunwayCards(metar, runways);
+  const runwayPairs = activeAirport.runwayPairs ?? [];
+  const selectedPair = runwayPairs.length > 0 ? selectActiveRunwayPair(runwayPairs, metar) : null;
+  const fallbackRunways = activeAirport.runways ?? [];
+  const activeEnds = selectedPair ? selectedPair.ends : fallbackRunways;
+  const hasRunways = activeEnds.length >= 2;
+  const { cards, calmOrVariable } = computeRunwayCards(metar, activeEnds);
   const favoredRwy = cards.find((c) => c.favored || c.preferred)?.rwy ?? null;
   const rwyCard = cards.find((c) => c.rwy === favoredRwy) ?? cards[0];
   const maxCross =
@@ -129,10 +362,10 @@ export function TopMetricsGrid({
     activeAirport.lon,
     activeAirport.timeZone
   );
-  const rwy0 = runways[0];
-  const rwy1 = runways[1];
-  const rwyRotation = rwy0 ? ((rwy0.headingTrue - 180) % 360) : 0;
-  const preferredRwyNum = runways.find((r) => r.preferredCalm)?.rwy;
+  const rwy0 = activeEnds[0];
+  const rwy1 = activeEnds[1];
+  const rwyRotation = rwy0 ? (rwy0.headingTrue - 180) % 360 : 0;
+  const preferredRwyNum = activeEnds.find((r) => r.preferredCalm)?.rwy;
   const sunriseTs = solarEvents[1]?.timestampMs;
   const sunsetTs = solarEvents[2]?.timestampMs;
   const daylightMin =
@@ -231,29 +464,21 @@ export function TopMetricsGrid({
                   W
                 </text>
               </g>
-              {hasRunways && rwy0 && rwy1 && (
-                <g transform={`rotate(${rwyRotation} 60 60)`}>
-                  <rect x="52" y="29" width="16" height="62" rx="2" fill="#213863" stroke="#6f8ec2" />
-                  {favoredRwy === rwy0.rwy && <rect x="52.5" y="29.5" width="15" height="2.2" rx="1" fill="#00c853" />}
-                  {favoredRwy === rwy1.rwy && <rect x="52.5" y="88.3" width="15" height="2.2" rx="1" fill="#00c853" />}
-                  <path d="M60 45V75" stroke="rgba(220, 234, 246, 0.55)" strokeWidth="1.2" strokeDasharray="4 4" />
-                  <g fontSize="10.5" fontWeight="bold" textAnchor="middle">
-                    <text
-                      x="60"
-                      y="40.5"
-                      fill={favoredRwy === rwy0.rwy ? '#ffffff' : favoredRwy === rwy1.rwy ? '#7f99b0' : '#d8e6f3'}
-                    >
-                      {rwy0.rwy}
-                    </text>
-                    <text
-                      x="60"
-                      y="87"
-                      fill={favoredRwy === rwy1.rwy ? '#ffffff' : favoredRwy === rwy0.rwy ? '#7f99b0' : '#d8e6f3'}
-                    >
-                      {rwy1.rwy}
-                    </text>
-                  </g>
-                </g>
+              {selectedPair && runwayPairs.length > 1 ? (
+                <RunwayDiagramOverlay
+                  pairs={runwayPairs}
+                  activePairIndex={selectedPair.pairIndex}
+                  favoredRwy={selectedPair.favoredRwy}
+                />
+              ) : (
+                hasRunways && rwy0 && rwy1 && (
+                  <SingleRunwayDiagram
+                    rwy0={rwy0.rwy}
+                    rwy1={rwy1.rwy}
+                    rotationDeg={rwyRotation}
+                    favoredRwy={favoredRwy}
+                  />
+                )
               )}
               {num(metar?.wdir) && (metar?.wspd ?? 0) > 0 ? (
                 <g
@@ -286,7 +511,12 @@ export function TopMetricsGrid({
                   return (
                     <div className="windcard" key={card.rwy}>
                       <div className="rwy-head">
-                        <b>{card.label}</b>
+                        <b>
+                          {card.label}
+                          {card.lengthFt ? (
+                            <span className="rwy-len"> · {card.lengthFt.toLocaleString()}&apos;</span>
+                          ) : null}
+                        </b>
                         {isFavored && (
                           <span className="rwy-badge">{card.preferred ? 'Preferred' : 'Best Wind'}</span>
                         )}
@@ -317,10 +547,14 @@ export function TopMetricsGrid({
                     </div>
                   );
                 })}
-                {calmOrVariable && preferredRwyNum !== undefined && (
+                {calmOrVariable && (
                   <small className="windnote">
-                    {preferredRwyNum} is preferred in calm winds.
-                    <br />
+                    {preferredRwyNum !== undefined ? (
+                      <>
+                        {preferredRwyNum} is preferred in calm winds.
+                        <br />
+                      </>
+                    ) : null}
                     Check for traffic in the pattern.
                   </small>
                 )}
