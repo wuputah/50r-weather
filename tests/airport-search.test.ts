@@ -341,47 +341,28 @@ describe('radarMath activeAirport and hideStationIds support', () => {
     },
   };
 
-  it('hides 84R when specified and always includes a non-METAR activeAirport', () => {
+  it('hides pinned non-METAR stations when specified and always includes a non-METAR activeAirport', () => {
     const atHome = projectViewport(7, HOME_AIRPORT.lat, HOME_AIRPORT.lon, 800, 600, weatherCache, NOW_MS);
-    expect(atHome.stations.some((s) => s.id === '84R')).toBe(true);
     expect(atHome.stations.some((s) => s.id === '50R')).toBe(true);
+    // 84R is no longer pinned; it appears via publicUse zoomed-in dots instead
+    expect(atHome.stations.some((s) => s.id === '84R')).toBe(false);
 
     const atT82 = projectViewport(7, T82_STRIP.lat, T82_STRIP.lon, 800, 600, weatherCache, NOW_MS, {
       activeAirport: T82_STRIP,
-      hideStationIds: new Set(['50R', '84R']),
+      hideStationIds: new Set(['50R']),
     });
-    expect(atT82.stations.some((s) => s.id === '84R')).toBe(false);
     expect(atT82.stations.some((s) => s.id === '50R')).toBe(false);
     const t82Station = atT82.stations.find((s) => s.id === 'T82');
     expect(t82Station).toBeDefined();
     expect(t82Station?.color).toBe('#ffdc83');
 
-    // Visiting 84R shows 84R (amber dot) and hides 50R
-    const airport84R: AirportEntry = {
-      id: '84R',
-      faaId: '84R',
-      name: 'Smithville Crawford Municipal Airport, TX',
-      lat: 30.0282,
-      lon: -97.167,
-      elevFt: 323,
-      hasMetar: false,
-    };
-    const at84R = projectViewport(7, airport84R.lat, airport84R.lon, 800, 600, weatherCache, NOW_MS, {
-      activeAirport: airport84R,
-      hideStationIds: new Set(['50R']),
-    });
-    expect(at84R.stations.some((s) => s.id === '50R')).toBe(false);
-    const s84R = at84R.stations.find((s) => s.id === '84R');
-    expect(s84R).toBeDefined();
-    expect(s84R?.color).toBe('#ffdc83');
-
     // Even if activeAirport ID is accidentally in hideStationIds, activeAirport remains visible
-    const at84RForced = projectViewport(7, airport84R.lat, airport84R.lon, 800, 600, weatherCache, NOW_MS, {
-      activeAirport: airport84R,
-      hideStationIds: new Set(['50R', '84R']),
+    const atT82Forced = projectViewport(7, T82_STRIP.lat, T82_STRIP.lon, 800, 600, weatherCache, NOW_MS, {
+      activeAirport: T82_STRIP,
+      hideStationIds: new Set(['50R', 'T82']),
     });
-    expect(at84RForced.stations.some((s) => s.id === '84R')).toBe(true);
-    expect(at84RForced.stations.some((s) => s.id === '50R')).toBe(false);
+    expect(atT82Forced.stations.some((s) => s.id === 'T82')).toBe(true);
+    expect(atT82Forced.stations.some((s) => s.id === '50R')).toBe(false);
 
     // Decluttering keeps activeAirport even at low zoom
     const kept = declutterStations(atT82.stations, 800, 600, 4.5, 1, T82_STRIP.id);
@@ -407,11 +388,20 @@ describe('radarMath activeAirport and hideStationIds support', () => {
       }),
     } as unknown as HTMLElement;
 
-    // Centered directly on 84R (30.0282, -97.167) -> center pixel is (400, 300)
-    const hitWith84R = findHoveredTarget(fakeEl, 400, 300, 8, 30.0282, -97.167, weatherCache, NOW_MS);
-    expect(hitWith84R?.kind).toBe('station');
-    if (hitWith84R?.kind === 'station') {
-      expect(hitWith84R.s.id).toBe('84R');
+    // Centered directly on 50R (29.8503, -97.6724) -> center pixel is (400, 300)
+    const hitWith50R = findHoveredTarget(
+      fakeEl,
+      400,
+      300,
+      8,
+      HOME_AIRPORT.lat,
+      HOME_AIRPORT.lon,
+      weatherCache,
+      NOW_MS
+    );
+    expect(hitWith50R?.kind).toBe('station');
+    if (hitWith50R?.kind === 'station') {
+      expect(hitWith50R.s.id).toBe('50R');
     }
 
     const hitHidden = findHoveredTarget(
@@ -419,16 +409,46 @@ describe('radarMath activeAirport and hideStationIds support', () => {
       400,
       300,
       8,
-      30.0282,
-      -97.167,
+      HOME_AIRPORT.lat,
+      HOME_AIRPORT.lon,
       weatherCache,
       NOW_MS,
       undefined,
       {
         activeAirport: KDFW_AIRPORT,
-        hideStationIds: new Set(['84R']),
+        hideStationIds: new Set(['50R']),
       }
     );
     expect(hitHidden).toBeNull();
+  });
+
+  it('shows public non-weather fields as yellow dots when zoomed in to ~50 NM, never private fields', () => {
+    const publicStrip: AirportEntry = { ...T82_STRIP, publicUse: true };
+    const privateStrip: AirportEntry = {
+      id: 'XS09',
+      faaId: 'XS09',
+      name: 'Estates Airpark, TX',
+      lat: 30.26,
+      lon: -98.89,
+      publicUse: false,
+    };
+    const emptyCache: WeatherCache = {};
+
+    // Zoomed out (~100+ NM half span at zoom 7 on 600px height): hidden
+    const zoomedOut = projectViewport(7, 30.2433, -98.9092, 800, 600, emptyCache, NOW_MS, {
+      airports: [publicStrip, privateStrip],
+    });
+    expect(zoomedOut.stations.find((s) => s.id === 'T82')).toBeUndefined();
+    expect(zoomedOut.stations.find((s) => s.id === 'XS09')).toBeUndefined();
+
+    // Zoomed in (~25 NM half span at zoom 9 on 600px height): public yellow dot shown, private still hidden
+    const zoomedIn = projectViewport(9, 30.2433, -98.9092, 800, 600, emptyCache, NOW_MS, {
+      airports: [publicStrip, privateStrip],
+    });
+    const t82Dot = zoomedIn.stations.find((s) => s.id === 'T82');
+    expect(t82Dot).toBeDefined();
+    expect(t82Dot?.color).toBe('#ffdc83');
+    expect(t82Dot?.isPublicNoMetar).toBe(true);
+    expect(zoomedIn.stations.find((s) => s.id === 'XS09')).toBeUndefined();
   });
 });

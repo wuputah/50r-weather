@@ -13,6 +13,21 @@ import {
 export interface RadarAirportViewOptions {
   activeAirport?: AirportEntry;
   hideStationIds?: ReadonlySet<string>;
+  airports?: readonly AirportEntry[];
+}
+
+export const PUBLIC_NO_METAR_MAX_RADIUS_NM = 65;
+
+export function viewportHalfSpanNm(
+  world: number,
+  centerLat: number,
+  viewportW: number,
+  viewportH: number
+): number {
+  const minDim = Math.min(viewportW, viewportH);
+  if (minDim <= 0 || world <= 0) return Infinity;
+  const pxPerNm = world / (21600 * Math.max(0.1, Math.cos((centerLat * Math.PI) / 180)));
+  return minDim / 2 / pxPerNm;
 }
 import { getActiveSigmets, getActiveTfrs, type ActiveSigmet, type ActiveTfr } from '~/lib/advisories';
 import { flightCat } from '~/lib/aviation';
@@ -218,13 +233,15 @@ export interface ProjectedStation {
   m: MetarObservation | undefined;
   cat: FlightCategory;
   color: string;
+  isPublicNoMetar?: boolean;
+  name?: string;
 }
 
 export function stationLabelPos(
   s: ProjectedStation,
   scale: number
 ): { x: number; y: number; align: CanvasTextAlign; baseline: CanvasTextBaseline } {
-  const isNoMetar = s.id in NO_METAR_AIRPORT_NAMES;
+  const isNoMetar = s.isPublicNoMetar || s.id in NO_METAR_AIRPORT_NAMES;
   const hasBarb = !isNoMetar && s.m && num(s.m.wspd) && s.m.wspd > 0 && num(s.m.wdir);
   if (hasBarb && num(s.m?.wdir)) {
     const dir = ((s.m.wdir % 360) + 360) % 360;
@@ -491,7 +508,7 @@ function buildProjectedStations(
     stations.push({ id, lat: sLat, x, y, m, cat, color });
   }
 
-  if (!seenDisplayIds.has(activeId) && !hide?.has(activeId)) {
+  if (!seenDisplayIds.has(activeId)) {
     const activeFaaK =
       active.faaId && active.faaId.trim().length === 3 ? `K${active.faaId.trim().toUpperCase()}` : '';
     const m = latestByIcao.get(activeIcao) ?? (activeFaaK ? latestByIcao.get(activeFaaK) : undefined);
@@ -532,6 +549,52 @@ function buildProjectedStations(
     const cat = flightCat(m);
     const color = CAT_COLORS[cat] || '#aab5bf';
     stations.push({ id, lat: m.lat, x, y, m, cat, color });
+  }
+
+  // Show public-use (not private!) non-METAR fields as yellow dots when zoomed in to ~50 NM range
+  if (
+    viewport &&
+    options?.airports?.length &&
+    viewportHalfSpanNm(world, active.lat, viewport.width, viewport.height) <= PUBLIC_NO_METAR_MAX_RADIUS_NM
+  ) {
+    const pubMargin = 40;
+    for (const a of options.airports) {
+      if (!a.publicUse) continue;
+      if (!num(a.lat) || !num(a.lon)) continue;
+
+      const x = lonToWorldX(a.lon, world) - left;
+      const y = latToWorldY(a.lat, world) - top;
+      if (x < -pubMargin || x > viewport.width + pubMargin || y < -pubMargin || y > viewport.height + pubMargin) {
+        continue;
+      }
+
+      const id = a.id.trim().toUpperCase();
+      const icao = a.icaoId?.trim().toUpperCase() || '';
+      const faa = a.faaId?.trim().toUpperCase() || '';
+      if (
+        !id ||
+        seenDisplayIds.has(id) ||
+        (icao && (seenMetarIds.has(icao) || seenDisplayIds.has(icao))) ||
+        (faa && (seenDisplayIds.has(faa) || (faa.length === 3 && seenMetarIds.has(`K${faa}`)))) ||
+        hide?.has(id) ||
+        (icao && hide?.has(icao))
+      ) {
+        continue;
+      }
+      seenDisplayIds.add(id);
+      if (icao) seenMetarIds.add(icao);
+      stations.push({
+        id,
+        lat: a.lat,
+        x,
+        y,
+        m: undefined,
+        cat: 'Unknown',
+        color: '#ffdc83',
+        isPublicNoMetar: true,
+        name: a.name,
+      });
+    }
   }
 
   return stations;
@@ -586,8 +649,8 @@ export function declutterStations(
     const rankB = STATION_PRIORITY_RANK.get(b.id) ?? 999;
     if (rankA !== rankB) return rankA - rankB;
 
-    const priA = num(a.m?.priority) ? a.m.priority : 9;
-    const priB = num(b.m?.priority) ? b.m.priority : 9;
+    const priA = a.isPublicNoMetar ? 10 : num(a.m?.priority) ? a.m.priority : 9;
+    const priB = b.isPublicNoMetar ? 10 : num(b.m?.priority) ? b.m.priority : 9;
     if (priA !== priB) return priA - priB;
 
     return a.id.localeCompare(b.id);
@@ -654,7 +717,7 @@ export function declutterStations(
 
     const stationPri = num(s.m?.priority) ? s.m.priority : 9;
     const isPinnedLocal = STATION_PRIORITY_RANK.has(s.id) && zoom >= 6.0;
-    if (!isPinnedLocal && stationPri > maxPriority) continue;
+    if (!s.isPublicNoMetar && !isPinnedLocal && stationPri > maxPriority) continue;
 
     if (hasNeighbor(s.x, s.y)) continue;
     kept.push(s);
@@ -1004,7 +1067,6 @@ const STATION_PRIORITY_ORDER = [
   'KAUS',
   'KSAT',
   'KBAZ',
-  '84R',
   'KEDC',
   'KGTU',
   'KSSF',
@@ -1097,8 +1159,8 @@ export function layoutStationLabels(
     const rankA = STATION_PRIORITY_RANK.get(a.id) ?? 999;
     const rankB = STATION_PRIORITY_RANK.get(b.id) ?? 999;
     if (rankA !== rankB) return rankA - rankB;
-    const priA = num(a.m?.priority) ? a.m.priority : 9;
-    const priB = num(b.m?.priority) ? b.m.priority : 9;
+    const priA = a.isPublicNoMetar ? 10 : num(a.m?.priority) ? a.m.priority : 9;
+    const priB = b.isPublicNoMetar ? 10 : num(b.m?.priority) ? b.m.priority : 9;
     if (priA !== priB) return priA - priB;
     const distA = (a.x - refX) ** 2 + (a.y - refY) ** 2;
     const distB = (b.x - refX) ** 2 + (b.y - refY) ** 2;

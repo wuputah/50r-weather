@@ -16,9 +16,11 @@ export function parseCsvLine(line: string): string[];
 export function runwayPairKey(le: string, he: string): string;
 export function parseRunwaysCsv(runwaysCsvText: string): Map<string, AirportRunwayPair[]>;
 export function parseFaaClosedRunwaysCsv(rmkCsvText: string): Map<string, Set<string>>;
+export function parseFaaPublicAirportsCsv(baseCsvText: string): Set<string>;
 export function buildAirportsIndexFromCsv(
   csvText: string,
   generatedAt?: string,
   runwaysByIdent?: Map<string, AirportRunwayPair[]>,
-  closedRunwaysByArptId?: Map<string, Set<string>>
+  closedRunwaysByArptId?: Map<string, Set<string>>,
+  publicAirportIds?: Set<string>
 ): BuiltAirportsIndex;

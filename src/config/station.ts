@@ -33,6 +33,7 @@ export interface AirportEntry {
   runwayPairs?: readonly AirportRunwayPair[];
   timeZone?: string;
   supportsTraffic?: boolean;
+  publicUse?: boolean;
 }
 
 export interface RadarAirport {
@@ -86,11 +87,11 @@ export const HOME_AIRPORT: AirportEntry = {
   runwayPairs: HOME_RUNWAY_PAIRS,
   timeZone: LOCAL_TIMEZONE,
   supportsTraffic: true,
+  publicUse: true,
 };
 
 export const RADAR_AIRPORTS: readonly RadarAirport[] = [
   { id: '50R', lat: 29.8503, lon: -97.6724, metarId: '50R' },
-  { id: '84R', lat: 30.0282, lon: -97.167, metarId: '84R' },
   { id: 'KHYI', lat: 29.8936, lon: -97.8647, metarId: 'KHYI' },
   { id: 'KAUS', lat: 30.1945, lon: -97.6699, metarId: 'KAUS' },
   { id: 'KBAZ', lat: 29.7045, lon: -98.0422, metarId: 'KBAZ' },
@@ -105,7 +106,6 @@ export const RADAR_AIRPORTS: readonly RadarAirport[] = [
 
 export const NO_METAR_AIRPORT_NAMES: Readonly<Record<string, string>> = {
   '50R': 'Lockhart Municipal',
-  '84R': 'Smithville Crawford Municipal',
 };
 
 export const AWC_URL =

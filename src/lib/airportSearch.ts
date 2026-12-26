@@ -64,6 +64,7 @@ function mergeAirportEntry(prev: AirportEntry | undefined, next: AirportEntry): 
     runwayPairs: prev.runwayPairs ?? next.runwayPairs,
     timeZone: prev.timeZone ?? next.timeZone,
     supportsTraffic: prev.supportsTraffic ?? next.supportsTraffic,
+    publicUse: prev.publicUse ?? next.publicUse,
   };
   if (keepHomeFields) {
     return {
@@ -80,6 +81,7 @@ function mergeAirportEntry(prev: AirportEntry | undefined, next: AirportEntry): 
       runwayPairs: HOME_AIRPORT.runwayPairs,
       timeZone: HOME_AIRPORT.timeZone,
       supportsTraffic: HOME_AIRPORT.supportsTraffic,
+      publicUse: HOME_AIRPORT.publicUse,
     };
   }
   return base;

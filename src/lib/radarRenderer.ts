@@ -299,6 +299,7 @@ export interface DrawRadarSceneParams {
   trafficNowMs?: number;
   activeAirport?: AirportEntry;
   hideStationIds?: ReadonlySet<string>;
+  airports?: readonly AirportEntry[];
 }
 
 export function drawRadarScene({
@@ -319,6 +320,7 @@ export function drawRadarScene({
   trafficNowMs = Date.now(),
   activeAirport,
   hideStationIds,
+  airports,
 }: DrawRadarSceneParams): void {
   const ringAnchor = activeAirport ?? HOME_AIRPORT;
   const activeAirportId = ringAnchor.id;
@@ -342,7 +344,7 @@ export function drawRadarScene({
     height,
     data,
     nowMs,
-    { activeAirport: ringAnchor, hideStationIds }
+    { activeAirport: ringAnchor, hideStationIds, airports }
   );
   const vectorScale = computeRadarVectorScale(width, height);
   const stationScale = vectorScale * STATION_VECTOR_SCALE;
@@ -425,17 +427,19 @@ export function drawRadarScene({
 
   // 3. Wind barbs (skip airports without on-field METARs)
   for (const s of stations) {
-    if (!(s.id in NO_METAR_AIRPORT_NAMES)) drawWindBarb(ctx, s.x, s.y, s.m, stationScale);
+    if (!s.isPublicNoMetar && !(s.id in NO_METAR_AIRPORT_NAMES)) {
+      drawWindBarb(ctx, s.x, s.y, s.m, stationScale);
+    }
   }
 
-  // 4. Station dots
+  // 4. Station dots (smaller yellow dots for zoomed-in public fields without weather)
   ctx.save();
   ctx.strokeStyle = '#000000';
   ctx.lineWidth = 2.4 * stationScale;
   for (const s of stations) {
     ctx.fillStyle = s.color;
     ctx.beginPath();
-    ctx.arc(s.x, s.y, 5.5 * stationScale, 0, Math.PI * 2);
+    ctx.arc(s.x, s.y, (s.isPublicNoMetar ? 4.2 : 5.5) * stationScale, 0, Math.PI * 2);
     ctx.stroke();
     ctx.fill();
   }

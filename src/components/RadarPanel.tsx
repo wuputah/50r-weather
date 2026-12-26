@@ -545,6 +545,7 @@ export function RadarPanel({
       trafficNowMs: Date.now(),
       activeAirport: activeAirportRef.current,
       hideStationIds: hideStationIdsRef.current,
+      airports: airportsRef.current,
     });
   }, [getActiveFrame]);
 
@@ -856,6 +857,7 @@ export function RadarPanel({
     trafficFilter,
     expanded,
     paused,
+    airports,
     scheduleDraw,
     syncTiles,
     updateStamp,
@@ -1181,6 +1183,7 @@ export function RadarPanel({
       {
         activeAirport: activeAirportRef.current,
         hideStationIds: hideStationIdsRef.current,
+        airports: airportsRef.current,
       }
     );
   };
@@ -1769,6 +1772,18 @@ function StationTooltipContent({ hit }: { hit: Extract<HoveredRadarHit, { kind: 
           <b>{s.id}</b>
         </div>
         <div className="tipmeta">{noMetarName} • No on-field METAR</div>
+      </>
+    );
+  }
+  if (s.isPublicNoMetar && !m) {
+    return (
+      <>
+        <div className="tiphead">
+          <b>{s.id}</b>
+        </div>
+        <div className="tipmeta">
+          {s.name ? `${s.name} • ` : ''}Public airport · No METAR
+        </div>
       </>
     );
   }

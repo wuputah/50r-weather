@@ -3,6 +3,7 @@ import {
   buildAirportsIndexFromCsv,
   parseCsvLine,
   parseFaaClosedRunwaysCsv,
+  parseFaaPublicAirportsCsv,
   parseRunwaysCsv,
 } from '../scripts/build-airports-index.mjs';
 
@@ -170,5 +171,39 @@ describe('airport index builder', () => {
     expect(kedc.runwayPairs).toHaveLength(1);
     expect(kedc.runwayPairs?.[0].le).toBe('13');
     expect(kedc.runwayPairs?.[0].he).toBe('31');
+  });
+
+  it('parses FAA APT_BASE.csv public-use airports and marks only open PU fields', () => {
+    const baseCsv = [
+      '"SITE_TYPE_CODE","ARPT_ID","ICAO_ID","FACILITY_USE_CODE","ARPT_STATUS"',
+      '"A","T82","","PU","O"',
+      '"A","EDC","KEDC","PU","O"',
+      '"A","XS09","","PR","O"',
+      '"H","00TX","","PU","O"',
+      '"A","ZZZ","","PU","CP"',
+    ].join('\n');
+
+    const pub = parseFaaPublicAirportsCsv(baseCsv);
+    expect(pub.has('T82')).toBe(true);
+    expect(pub.has('EDC')).toBe(true);
+    expect(pub.has('KEDC')).toBe(true);
+    expect(pub.has('XS09')).toBe(false);
+    expect(pub.has('00TX')).toBe(false);
+    expect(pub.has('ZZZ')).toBe(false);
+
+    const airportsCsv = [
+      CSV_HEADER,
+      '23903,"KT82","small_airport","Gillespie County Airport",30.2433,-98.9092,1695,"NA","US","US-TX","Fredericksburg","no",,,,"T82",,,',
+      '24415,"XS09","small_airport","Estates Airpark",30.5392,-95.4362,326,"NA","US","US-TX","New Waverly","no",,,,"XS09",,,',
+    ].join('\n');
+    const built = buildAirportsIndexFromCsv(
+      airportsCsv,
+      '2026-12-25T23:00:00.000Z',
+      undefined,
+      undefined,
+      pub
+    );
+    expect(built.airports.find((a) => a.id === 'T82')?.publicUse).toBe(true);
+    expect(built.airports.find((a) => a.id === 'XS09')?.publicUse).toBeUndefined();
   });
 });
