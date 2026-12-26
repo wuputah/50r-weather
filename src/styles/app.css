@@ -2263,3 +2263,167 @@ body.radarfull #radarbox {
   font-size: 0.82rem;
   color: #8fa6c8;
 }
+
+/* Clickable wind diagram trigger & enlarged modal */
+.windzoom-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 2px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.windzoom-btn:hover {
+  background: rgba(122, 162, 232, 0.1);
+  border-color: rgba(122, 162, 232, 0.28);
+}
+
+.windzoom-btn:focus-visible {
+  outline: 2px solid var(--accent-active);
+  outline-offset: 2px;
+}
+
+.windmodal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(3, 8, 19, 0.82);
+  backdrop-filter: blur(6px);
+}
+
+.windmodal {
+  width: min(980px, 100%);
+  max-height: min(88dvh, 760px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-card);
+  border: 1px solid rgba(122, 162, 232, 0.34);
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+
+.windmodal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  background: rgba(6, 17, 43, 0.8);
+  border-bottom: 1px solid rgba(122, 162, 232, 0.2);
+}
+
+.windmodal-head h3 {
+  margin: 0;
+  font-size: 1.25em;
+  color: var(--text-primary);
+}
+
+.windmodal-meta {
+  margin-top: 2px;
+  font-size: 0.86em;
+  color: var(--text-muted);
+}
+
+.windmodal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 20px;
+  padding: 18px;
+  overflow: auto;
+}
+
+.windmodal-left {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px;
+  background: rgba(6, 17, 43, 0.55);
+  border: 1px solid rgba(122, 162, 232, 0.16);
+  border-radius: 10px;
+}
+
+.windmodal-graphic {
+  width: min(100%, 52vh, 420px);
+  height: auto;
+  display: block;
+}
+
+.windmodal-value {
+  font-size: 2em;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.windmodal-right {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.windmodal-pair {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(6, 17, 43, 0.62);
+  border: 1px solid rgba(122, 162, 232, 0.18);
+}
+
+.windmodal-pair.active {
+  background: rgba(20, 42, 82, 0.65);
+  border-color: rgba(124, 176, 255, 0.52);
+}
+
+.windmodal-pair-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(122, 162, 232, 0.16);
+  font-size: 0.86em;
+  font-weight: 700;
+  color: var(--text-heading);
+  letter-spacing: 0.03em;
+}
+
+.windmodal-pair-head .rwy-badge {
+  font-size: 0.82em;
+  font-weight: 600;
+  padding: 0.16em 0.56em;
+  border-radius: 999px;
+  color: #dce7fa;
+  background: rgba(120, 155, 195, 0.28);
+}
+
+.windmodal-pair-head + .windcard {
+  border-top: none;
+  padding-top: 0.25em;
+}
+
+.windmodal-gust {
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+
+@media (max-width: 720px) {
+  .windmodal-body {
+    grid-template-columns: 1fr;
+  }
+}

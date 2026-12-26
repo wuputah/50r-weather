@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Tile } from '~/components/Tile';
 import { HOME_AIRPORT, type AirportEntry, type AirportRunwayPair } from '~/config/station';
 import {
@@ -12,6 +14,7 @@ import {
   windReadoutColor,
   windSeverityArrowColor,
   windSeverityReadoutColor,
+  type RunwayCardModel,
 } from '~/lib/aviation';
 import { SolarEventIcon, WeatherIcon } from '~/components/WeatherIcon';
 import { getSolarTimes } from '~/lib/solar';
@@ -118,10 +121,12 @@ function RunwayDiagramOverlay({
   pairs,
   activePairIndex,
   favoredRwy,
+  expanded = false,
 }: {
   pairs: readonly AirportRunwayPair[];
   activePairIndex: number;
   favoredRwy: string | null;
+  expanded?: boolean;
 }) {
   const lats = pairs.flatMap((p) => [p.leLat, p.heLat]);
   const lons = pairs.flatMap((p) => [p.leLon, p.heLon]);
@@ -137,13 +142,13 @@ function RunwayDiagramOverlay({
     ])
   );
   // Keep multi-runway endpoints and outside labels inside the wind-arrow tip radius (33.5px)
-  const scale = 23 / rawMaxR;
+  const scale = (expanded ? 26 : 23) / rawMaxR;
   const proj = (lat: number, lon: number) => ({
     x: 60 + (lon - midLon) * cosLat * scale,
     y: 60 - (lat - midLat) * scale,
   });
 
-  const showAllLabels = pairs.length <= 3;
+  const showAllLabels = expanded || pairs.length <= 3;
 
   // Draw secondary runways first so the best-wind runway always renders on top
   const items = pairs
@@ -157,7 +162,7 @@ function RunwayDiagramOverlay({
       const ux = dx / len;
       const uy = dy / len;
       const stripWidth = isActive ? (pairs.length > 4 ? 7 : 9) : pairs.length > 4 ? 3.5 : 5;
-      const labelPad = isActive ? 7.5 : 6.5;
+      const labelPad = isActive ? (expanded ? 6.5 : 7.5) : expanded ? 5.5 : 6.5;
       return {
         pair,
         idx,
@@ -182,6 +187,8 @@ function RunwayDiagramOverlay({
   if (activeItem) {
     placedLabels.push(activeItem.leLabel, activeItem.heLabel);
   }
+  const minLabelGap = expanded ? 7.5 : 12;
+  const activeStripClearance = expanded ? 3.5 : 5.5;
   const canPlaceSecondaryLabel = (lbl: { x: number; y: number }) => {
     if (!showAllLabels) return false;
     if (
@@ -194,11 +201,11 @@ function RunwayDiagramOverlay({
         activeItem.pHe.x,
         activeItem.pHe.y
       ) <
-        activeItem.stripWidth / 2 + 5.5
+        activeItem.stripWidth / 2 + activeStripClearance
     ) {
       return false;
     }
-    if (placedLabels.some((p) => Math.hypot(lbl.x - p.x, lbl.y - p.y) < 12)) {
+    if (placedLabels.some((p) => Math.hypot(lbl.x - p.x, lbl.y - p.y) < minLabelGap)) {
       return false;
     }
     placedLabels.push(lbl);
@@ -211,7 +218,7 @@ function RunwayDiagramOverlay({
         const labelColor = (rwy: string) => {
           if (favoredRwy === rwy) return '#ffffff';
           if (it.isActive) return it.favoredSide ? '#7f99b0' : '#d8e6f3';
-          return '#718bb5';
+          return expanded ? '#8fb0df' : '#718bb5';
         };
         const showLe = it.isActive || canPlaceSecondaryLabel(it.leLabel);
         const showHe = it.isActive || canPlaceSecondaryLabel(it.heLabel);
@@ -254,12 +261,12 @@ function RunwayDiagramOverlay({
             </g>
             {(showLe || showHe) && (
               <g
-                fontSize={it.isActive ? 8.2 : 6.6}
+                fontSize={it.isActive ? (expanded ? 7.4 : 8.2) : expanded && pairs.length > 4 ? 4.8 : 6.6}
                 fontWeight={it.isActive ? 'bold' : '600'}
                 textAnchor="middle"
                 dominantBaseline="central"
                 stroke="#06112b"
-                strokeWidth={2.2}
+                strokeWidth={expanded ? 1.8 : 2.2}
                 paintOrder="stroke"
               >
                 {showLe && (
@@ -281,12 +288,179 @@ function RunwayDiagramOverlay({
   );
 }
 
+function WindCompassSvg({
+  runwayPairs,
+  activePairIndex,
+  favoredRwy,
+  hasRunways,
+  rwy0,
+  rwy1,
+  rwyRotation,
+  metar,
+  wc,
+  expanded = false,
+}: {
+  runwayPairs: readonly AirportRunwayPair[];
+  activePairIndex: number;
+  favoredRwy: string | number | null;
+  hasRunways: boolean;
+  rwy0?: string | number;
+  rwy1?: string | number;
+  rwyRotation: number;
+  metar: MetarObservation | null;
+  wc: string;
+  expanded?: boolean;
+}) {
+  return (
+    <svg
+      className={expanded ? 'windmodal-graphic' : 'windgraphic'}
+      viewBox="-6 -6 132 132"
+      aria-label="Wind from reported true direction"
+    >
+      <circle cx="60" cy="60" r="47" fill="#06112b" stroke="rgba(122, 162, 232, 0.35)" />
+      {Array.from({ length: 36 }, (_, i) => {
+        const major = i % 3 === 0;
+        return (
+          <path
+            key={i}
+            d={`M60 13V${major ? 19 : 16}`}
+            stroke={major ? '#96b6e8' : '#436094'}
+            strokeWidth={major ? 1.25 : 1}
+            transform={`rotate(${i * 10} 60 60)`}
+          />
+        );
+      })}
+      <g fill="#e4eeff" fontSize="9.5" fontWeight="600" textAnchor="middle">
+        <text x="60" y="9">
+          N
+        </text>
+        <text x="116" y="63.5">
+          E
+        </text>
+        <text x="60" y="118.5">
+          S
+        </text>
+        <text x="4" y="63.5">
+          W
+        </text>
+      </g>
+      {runwayPairs.length > 1 ? (
+        <RunwayDiagramOverlay
+          pairs={runwayPairs}
+          activePairIndex={activePairIndex}
+          favoredRwy={favoredRwy !== null ? String(favoredRwy) : null}
+          expanded={expanded}
+        />
+      ) : (
+        hasRunways && rwy0 !== undefined && rwy1 !== undefined && (
+          <SingleRunwayDiagram
+            rwy0={rwy0}
+            rwy1={rwy1}
+            rotationDeg={rwyRotation}
+            favoredRwy={favoredRwy}
+          />
+        )
+      )}
+      {num(metar?.wdir) && (metar?.wspd ?? 0) > 0 ? (
+        <g
+          transform={`rotate(${metar!.wdir} 60 60)`}
+          stroke={wc}
+          strokeWidth="3.2"
+          strokeLinecap="round"
+          fill="none"
+        >
+          <path d="M60 11.5V20.5" />
+          <path d="M55.2 19L60 26.5L64.8 19Z" fill={wc} stroke="none" />
+        </g>
+      ) : metar?.wspd === 0 ? (
+        <circle cx="60" cy="60" r="6" stroke="#5ee3ff" strokeWidth="1.8" fill="none" />
+      ) : null}
+    </svg>
+  );
+}
+
+function RunwayWindCard({
+  card,
+  headingTrue,
+  showDetails = false,
+}: {
+  card: RunwayCardModel;
+  headingTrue?: number;
+  showDetails?: boolean;
+}) {
+  const isFavored = Boolean(card.favored || card.preferred);
+  const crossText = fmtKtRange(card.crosswindKt, card.gustCrosswindKt);
+  const headText = fmtKtRange(card.headwindKt, card.gustHeadwindKt);
+  const hasCross = (card.crosswindKt ?? 0) > 0 || (card.gustCrosswindKt ?? 0) > 0;
+  return (
+    <div className="windcard">
+      <div className="rwy-head">
+        <b>
+          {card.label}
+          {card.lengthFt ? (
+            <span className="rwy-len"> · {card.lengthFt.toLocaleString()}&apos;</span>
+          ) : null}
+          {showDetails && num(headingTrue) ? (
+            <span className="rwy-len"> · {String(Math.round(headingTrue) || 360).padStart(3, '0')}°T</span>
+          ) : null}
+        </b>
+        {isFavored && (
+          <span className="rwy-badge">{card.preferred ? 'Preferred' : 'Best Wind'}</span>
+        )}
+      </div>
+      {card.statusOnly ? (
+        <div className="rwy-status">{card.statusOnly}</div>
+      ) : (
+        <div className="rwy-metrics">
+          <span
+            className="rwy-metric rwy-cross"
+            style={{
+              color: windReadoutColor(
+                Math.max(card.crosswindKt ?? 0, card.gustCrosswindKt ?? 0)
+              ),
+            }}
+          >
+            {hasCross && (
+              <RunwayArrow dir={card.crosswindFromRight ? 'left' : 'right'} />
+            )}
+            <span>
+              {crossText}
+              {showDetails ? card.crosswindSide ?? '' : ''}
+            </span>
+          </span>
+          <span className={`rwy-metric ${card.tailwind ? 'rwy-tail' : 'rwy-headwind'}`}>
+            <RunwayArrow dir={card.tailwind ? 'up' : 'down'} />
+            <span>{headText}</span>
+          </span>
+        </div>
+      )}
+      {showDetails && card.gustText && <small className="windmodal-gust">{card.gustText}</small>}
+    </div>
+  );
+}
+
 export function TopMetricsGrid({
   metar,
   reports: _reports,
   nowMs,
   activeAirport = HOME_AIRPORT,
 }: TopMetricsGridProps) {
+  const [windZoomOpen, setWindZoomOpen] = useState(false);
+
+  // Close the zoomed diagram if the active airport changes or the user presses Escape
+  useEffect(() => {
+    setWindZoomOpen(false);
+  }, [activeAirport.id]);
+
+  useEffect(() => {
+    if (!windZoomOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setWindZoomOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [windZoomOpen]);
+
   const clouds = parseClouds(metar);
   const { layers, ceiling, clear, status } = clouds;
   const wxTile = resolveWeatherTile(metar, clouds, nowMs);
@@ -435,118 +609,35 @@ export function TopMetricsGrid({
           </div>
         </div>
         <div className="windlayout">
-          <div className="windleft">
-            <svg className="windgraphic" viewBox="-6 -6 132 132" aria-label="Wind from reported true direction">
-              <circle cx="60" cy="60" r="47" fill="#06112b" stroke="rgba(122, 162, 232, 0.35)" />
-              {Array.from({ length: 36 }, (_, i) => {
-                const major = i % 3 === 0;
-                return (
-                  <path
-                    key={i}
-                    d={`M60 13V${major ? 19 : 16}`}
-                    stroke={major ? '#96b6e8' : '#436094'}
-                    strokeWidth={major ? 1.25 : 1}
-                    transform={`rotate(${i * 10} 60 60)`}
-                  />
-                );
-              })}
-              <g fill="#e4eeff" fontSize="9.5" fontWeight="600" textAnchor="middle">
-                <text x="60" y="9">
-                  N
-                </text>
-                <text x="116" y="63.5">
-                  E
-                </text>
-                <text x="60" y="118.5">
-                  S
-                </text>
-                <text x="4" y="63.5">
-                  W
-                </text>
-              </g>
-              {selectedPair && runwayPairs.length > 1 ? (
-                <RunwayDiagramOverlay
-                  pairs={runwayPairs}
-                  activePairIndex={selectedPair.pairIndex}
-                  favoredRwy={selectedPair.favoredRwy}
-                />
-              ) : (
-                hasRunways && rwy0 && rwy1 && (
-                  <SingleRunwayDiagram
-                    rwy0={rwy0.rwy}
-                    rwy1={rwy1.rwy}
-                    rotationDeg={rwyRotation}
-                    favoredRwy={favoredRwy}
-                  />
-                )
-              )}
-              {num(metar?.wdir) && (metar?.wspd ?? 0) > 0 ? (
-                <g
-                  transform={`rotate(${metar!.wdir} 60 60)`}
-                  stroke={wc}
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                  fill="none"
-                >
-                  <path d="M60 11.5V20.5" />
-                  <path d="M55.2 19L60 26.5L64.8 19Z" fill={wc} stroke="none" />
-                </g>
-              ) : metar?.wspd === 0 ? (
-                <circle cx="60" cy="60" r="6" stroke="#5ee3ff" strokeWidth="1.8" fill="none" />
-              ) : null}
-            </svg>
+          <button
+            type="button"
+            className="windleft windzoom-btn"
+            onClick={() => setWindZoomOpen(true)}
+            title="Click to enlarge airport diagram & runway winds"
+            aria-label={`Enlarge airport diagram and runway winds for ${activeAirport.id}`}
+          >
+            <WindCompassSvg
+              runwayPairs={runwayPairs}
+              activePairIndex={selectedPair?.pairIndex ?? 0}
+              favoredRwy={selectedPair ? selectedPair.favoredRwy : favoredRwy}
+              hasRunways={hasRunways}
+              rwy0={rwy0?.rwy}
+              rwy1={rwy1?.rwy}
+              rwyRotation={rwyRotation}
+              metar={metar}
+              wc={wc}
+            />
             <div className="windvalue" style={{ color: readoutColor }}>
               {windReadout}
             </div>
-          </div>
+          </button>
 
           <div className="windcards">
             {hasRunways ? (
               <>
-                {cards.map((card) => {
-                  const isFavored = Boolean(card.favored || card.preferred);
-                  const crossText = fmtKtRange(card.crosswindKt, card.gustCrosswindKt);
-                  const headText = fmtKtRange(card.headwindKt, card.gustHeadwindKt);
-                  const hasCross = (card.crosswindKt ?? 0) > 0 || (card.gustCrosswindKt ?? 0) > 0;
-                  return (
-                    <div className="windcard" key={card.rwy}>
-                      <div className="rwy-head">
-                        <b>
-                          {card.label}
-                          {card.lengthFt ? (
-                            <span className="rwy-len"> · {card.lengthFt.toLocaleString()}&apos;</span>
-                          ) : null}
-                        </b>
-                        {isFavored && (
-                          <span className="rwy-badge">{card.preferred ? 'Preferred' : 'Best Wind'}</span>
-                        )}
-                      </div>
-                      {card.statusOnly ? (
-                        <div className="rwy-status">{card.statusOnly}</div>
-                      ) : (
-                        <div className="rwy-metrics">
-                          <span
-                            className="rwy-metric rwy-cross"
-                            style={{
-                              color: windReadoutColor(
-                                Math.max(card.crosswindKt ?? 0, card.gustCrosswindKt ?? 0)
-                              ),
-                            }}
-                          >
-                            {hasCross && (
-                              <RunwayArrow dir={card.crosswindFromRight ? 'left' : 'right'} />
-                            )}
-                            <span>{crossText}</span>
-                          </span>
-                          <span className={`rwy-metric ${card.tailwind ? 'rwy-tail' : 'rwy-headwind'}`}>
-                            <RunwayArrow dir={card.tailwind ? 'up' : 'down'} />
-                            <span>{headText}</span>
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                {cards.map((card) => (
+                  <RunwayWindCard key={card.rwy} card={card} />
+                ))}
                 {calmOrVariable && (
                   <small className="windnote">
                     {preferredRwyNum !== undefined ? (
@@ -571,6 +662,145 @@ export function TopMetricsGrid({
         </div>
         {!metar && <small>No fresh wind observation</small>}
       </div>
+
+      {windZoomOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="windmodal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${activeAirport.id} airport diagram and runway winds`}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setWindZoomOpen(false);
+            }}
+          >
+            <div className="windmodal">
+              <div className="windmodal-head">
+                <div>
+                  <h3>
+                    {activeAirport.id} · {activeAirport.name}
+                  </h3>
+                  <div className="windmodal-meta">
+                    {metar?.icaoId ? `Wind at ${metar.icaoId} (true)` : 'Wind observation unavailable'}
+                    {num(activeAirport.elevFt) ? ` · ${activeAirport.elevFt.toLocaleString()}' MSL` : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="tfr-modal-close"
+                  aria-label="Close enlarged airport diagram"
+                  onClick={() => setWindZoomOpen(false)}
+                >
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                    <path d="M4 4l8 8M12 4l-8 8" />
+                  </svg>
+                </button>
+              </div>
+              <div className="windmodal-body">
+                <div className="windmodal-left">
+                  <WindCompassSvg
+                    runwayPairs={runwayPairs}
+                    activePairIndex={selectedPair?.pairIndex ?? 0}
+                    favoredRwy={selectedPair ? selectedPair.favoredRwy : favoredRwy}
+                    hasRunways={hasRunways}
+                    rwy0={rwy0?.rwy}
+                    rwy1={rwy1?.rwy}
+                    rwyRotation={rwyRotation}
+                    metar={metar}
+                    wc={wc}
+                    expanded
+                  />
+                  <div className="windmodal-value" style={{ color: readoutColor }}>
+                    {windReadout}
+                  </div>
+                </div>
+                <div className="windmodal-right">
+                  {runwayPairs.length > 0 ? (
+                    runwayPairs
+                      .map((pair, idx) => ({ pair, idx }))
+                      .sort((a, b) =>
+                        a.idx === selectedPair?.pairIndex ? -1 : b.idx === selectedPair?.pairIndex ? 1 : a.idx - b.idx
+                      )
+                      .map(({ pair, idx }) => {
+                        const isBestPair = idx === selectedPair?.pairIndex;
+                        const pairEnds = [
+                          {
+                            rwy: pair.le,
+                            headingTrue: pair.leHdg,
+                            preferredCalm: pair.preferredCalm === pair.le,
+                            lengthFt: pair.lengthFt,
+                          },
+                          {
+                            rwy: pair.he,
+                            headingTrue: pair.heHdg,
+                            preferredCalm: pair.preferredCalm === pair.he,
+                            lengthFt: pair.lengthFt,
+                          },
+                        ];
+                        const pairRes = computeRunwayCards(metar, pairEnds);
+                        return (
+                          <div
+                            key={`${pair.le}-${pair.he}-${idx}`}
+                            className={`windmodal-pair${isBestPair ? ' active' : ''}`}
+                          >
+                            <div className="windmodal-pair-head">
+                              <span>
+                                RWY {pair.le}/{pair.he}
+                                {pair.lengthFt ? ` · ${pair.lengthFt.toLocaleString()}'` : ''}
+                              </span>
+                              {isBestPair && runwayPairs.length > 1 && (
+                                <span className="rwy-badge">Active Best</span>
+                              )}
+                            </div>
+                            {pairRes.cards.map((card, cIdx) => (
+                              <RunwayWindCard
+                                key={`${pair.le}-${pair.he}-${card.rwy}`}
+                                card={
+                                  isBestPair
+                                    ? card
+                                    : { ...card, favored: false, preferred: false }
+                                }
+                                headingTrue={pairEnds[cIdx].headingTrue}
+                                showDetails
+                              />
+                            ))}
+                          </div>
+                        );
+                      })
+                  ) : hasRunways ? (
+                    <div className="windmodal-pair active">
+                      {cards.map((card, cIdx) => (
+                        <RunwayWindCard
+                          key={card.rwy}
+                          card={card}
+                          headingTrue={activeEnds[cIdx]?.headingTrue}
+                          showDetails
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="windmodal-pair">
+                      <div className="rwy-status">Runway data unavailable</div>
+                      <small className="windnote">
+                        Showing wind from {metar?.icaoId ?? activeAirport.id} (true).
+                      </small>
+                    </div>
+                  )}
+                  {calmOrVariable && hasRunways && (
+                    <small className="windnote">
+                      {preferredRwyNum !== undefined
+                        ? `${preferredRwyNum} is preferred in calm winds. `
+                        : ''}
+                      Check for traffic in the pattern.
+                    </small>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       <div className="tilestack">
         <Tile
