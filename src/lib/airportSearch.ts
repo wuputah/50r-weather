@@ -191,6 +191,19 @@ function getCandidateCodes(airport: AirportEntry): string[] {
 }
 
 /**
+ * Finds an airport in the index by exact ICAO, FAA, or display ID match
+ * (case-insensitive, handling US `K`-prefix equivalence like `HYI` ↔ `KHYI`).
+ */
+export function findAirportByCode(
+  index: readonly AirportEntry[],
+  code: string | undefined | null
+): AirportEntry | undefined {
+  const target = normalizeId(code ?? undefined);
+  if (!target) return undefined;
+  return index.find((airport) => getCandidateCodes(airport).includes(target));
+}
+
+/**
  * Case-insensitive, ranked search by ICAO/FAA identifier or airport name.
  */
 export function searchAirports(

@@ -4,6 +4,7 @@ import { getAdvisories } from '~/lib/advisories';
 import {
   buildAirportIndex,
   buildAwcUrlForAirport,
+  findAirportByCode,
   hasFullMetarObs,
   isHomeAirport,
   mergeMetarObservationsByKey,
@@ -134,6 +135,13 @@ describe('airportSearch helpers', () => {
     expect(searchAirports(index, 'marcos').map((a) => a.id)).toEqual(['KHYI']);
     expect(searchAirports(index, 't82').map((a) => a.id)).toEqual(['T82']);
     expect(searchAirports(index, '   ')).toEqual([]);
+
+    expect(findAirportByCode(index, 'kdfw')?.id).toBe('KDFW');
+    expect(findAirportByCode(index, 'hyi')?.id).toBe('KHYI');
+    expect(findAirportByCode(index, '50r')?.id).toBe('50R');
+    expect(findAirportByCode(index, 't82')?.id).toBe('T82');
+    expect(findAirportByCode(index, 'ZZZZ')).toBeUndefined();
+    expect(findAirportByCode(index, '')).toBeUndefined();
   });
 
   it('resolves METAR uniformly via metarPriority, exact code, and nearest fallback', () => {

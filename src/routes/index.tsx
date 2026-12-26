@@ -14,6 +14,7 @@ import { useBurnIn } from '~/hooks/useBurnIn';
 import { useClientWeather } from '~/hooks/useClientWeather';
 import {
   buildAirportIndex,
+  findAirportByCode,
   hasFullMetarObs,
   isHomeAirport,
   mergeMetarObservationsByKey,
@@ -103,9 +104,13 @@ function getNextWeatherDelayMs(cache?: WeatherCache): number {
 }
 
 export const Route = createFileRoute('/')({
-  validateSearch: (search: Record<string, unknown>): { mock?: string } => ({
-    mock: typeof search.mock === 'string' ? search.mock : undefined,
-  }),
+  validateSearch: (search: Record<string, unknown>): { mock?: string; airport?: string } => {
+    const rawAirport = typeof search.airport === 'string' ? search.airport.trim().toUpperCase() : '';
+    return {
+      mock: typeof search.mock === 'string' ? search.mock : undefined,
+      airport: rawAirport || undefined,
+    };
+  },
   loader: () =>
     WEATHER_FETCH_URL
       ? { cache: {} as WeatherCache, nowMs: Date.now() }
@@ -114,7 +119,8 @@ export const Route = createFileRoute('/')({
 });
 
 function DashboardPage() {
-  const { mock } = Route.useSearch();
+  const { mock, airport: airportParam } = Route.useSearch();
+  const navigate = Route.useNavigate();
   const initial = Route.useLoaderData();
   const fetchSnapshot = useServerFn(getWeatherSnapshot);
 
@@ -135,6 +141,7 @@ function DashboardPage() {
   const nextTafConusFetchAtMsRef = useRef(0);
   const tafConusEtagRef = useRef<string | null>(null);
   const airportsIndexRequestedRef = useRef(false);
+  const appliedQueryAirportRef = useRef<string | undefined>(undefined);
   const mockData = getMockWeather(mock, nowMs);
   const isMock = Boolean(mockData);
   const hasLocalMetar = Boolean(serverCache.metar?.data);
@@ -631,17 +638,31 @@ function DashboardPage() {
     setExpanded(false);
   }, []);
 
-  const handleSelectAirport = useCallback((airport: AirportEntry) => {
-    setActiveAirport(airport);
-    setRemoteMetarCache(null);
-  }, []);
+  const handleSelectAirport = useCallback(
+    (airport: AirportEntry) => {
+      const nextParam = isHomeAirport(airport) ? undefined : airport.id;
+      appliedQueryAirportRef.current = nextParam;
+      setActiveAirport(airport);
+      setRemoteMetarCache(null);
+      void navigate({
+        search: (prev) => ({ ...prev, airport: nextParam }),
+        replace: true,
+      });
+    },
+    [navigate]
+  );
 
   const handleResetToHome = useCallback(() => {
+    appliedQueryAirportRef.current = undefined;
     setActiveAirport(HOME_AIRPORT);
     setRemoteMetarCache(null);
     setLoadingRemoteMetar(false);
     setSearchResetSignal((s) => s + 1);
-  }, []);
+    void navigate({
+      search: (prev) => ({ ...prev, airport: undefined }),
+      replace: true,
+    });
+  }, [navigate]);
 
   const liveCache: WeatherCache = useMemo(
     () => ({
@@ -662,6 +683,27 @@ function DashboardPage() {
     () => buildAirportIndex(localReports, conusReports, extraAirports),
     [localReports, conusReports, extraAirports]
   );
+
+  // Apply `?airport=<ICAO>` from the URL (loading the full index eagerly when needed)
+  useEffect(() => {
+    if (!airportParam) {
+      appliedQueryAirportRef.current = undefined;
+      return;
+    }
+    if (appliedQueryAirportRef.current === airportParam) return;
+
+    const match = findAirportByCode(airportIndex, airportParam);
+    if (match) {
+      appliedQueryAirportRef.current = airportParam;
+      setActiveAirport(match);
+      setRemoteMetarCache(null);
+      return;
+    }
+
+    if (!airportsIndexRequestedRef.current) {
+      loadAirportsIndex();
+    }
+  }, [airportParam, airportIndex, loadAirportsIndex]);
 
   // If the user selected an airport before airports-index.json loaded, pick up runwayPairs/elevFt once available
   const resolvedActiveAirport = useMemo(() => {
