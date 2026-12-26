@@ -6,7 +6,7 @@ import {
 } from '~/config/station';
 import { distanceNm } from '~/lib/radarMath';
 import { num } from '~/lib/time';
-import type { MetarObservation } from '~/types/weather';
+import type { MetarObservation, TafEntry } from '~/types/weather';
 
 const METAR_MAX_AGE_SEC = 5400;
 const METAR_MAX_FUTURE_SEC = 300;
@@ -418,4 +418,59 @@ export function resolveTafCandidates(
     add(`K${faa}`);
   }
   return Array.from(candidates);
+}
+
+export interface ResolvedActiveTaf {
+  icaoId: string;
+  text: string;
+  distanceNm: number;
+  isBorrowed: boolean;
+}
+
+/**
+ * Resolves the exact TAF for an airport from the preloaded `tafs-conus.json` snapshot,
+ * falling back instantly to the closest TAF station within `maxRadiusNm` (default 150 NM).
+ */
+export function resolveActiveTaf(
+  airport: AirportEntry,
+  tafs: readonly TafEntry[],
+  maxRadiusNm = 150
+): ResolvedActiveTaf | null {
+  if (!tafs.length) return null;
+  const ownCodes = new Set(getCandidateCodes(airport));
+
+  for (const entry of tafs) {
+    if (ownCodes.has(normalizeId(entry.icaoId)) && entry.text) {
+      return {
+        icaoId: entry.icaoId,
+        text: entry.text,
+        distanceNm: 0,
+        isBorrowed: false,
+      };
+    }
+  }
+
+  let best: TafEntry | null = null;
+  let bestDist = Infinity;
+  for (const entry of tafs) {
+    if (!entry.text || !num(entry.lat) || !num(entry.lon)) continue;
+    const dist = distanceNm(airport.lat, airport.lon, entry.lat, entry.lon);
+    if (dist > maxRadiusNm) continue;
+    if (
+      !best ||
+      dist < bestDist - 1e-6 ||
+      (Math.abs(dist - bestDist) <= 1e-6 && entry.issueTime > best.issueTime)
+    ) {
+      best = entry;
+      bestDist = dist;
+    }
+  }
+
+  if (!best) return null;
+  return {
+    icaoId: best.icaoId,
+    text: best.text,
+    distanceNm: Math.round(bestDist * 10) / 10,
+    isBorrowed: !ownCodes.has(normalizeId(best.icaoId)),
+  };
 }

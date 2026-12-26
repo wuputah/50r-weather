@@ -32,6 +32,119 @@ export const AWC_METAR_CSV_URL = 'https://aviationweather.gov/data/cache/metars.
 export const AWC_STATION_INFO_URL = 'https://aviationweather.gov/data/cache/stations.cache.json';
 export const AWC_METAR_API_URL = 'https://aviationweather.gov/api/data/metar';
 export const AWC_TAF_API_URL = 'https://aviationweather.gov/api/data/taf';
+export const AWC_TAF_XML_URL = 'https://aviationweather.gov/data/cache/tafs.cache.xml';
+export const MIN_CONUS_TAF_STATIONS = 200;
+const US_TAF_MIN_LAT = 18;
+const US_TAF_MAX_LAT = 72;
+const US_TAF_MIN_LON = -172;
+const US_TAF_MAX_LON = -64;
+
+export interface TafCacheEntry {
+  icaoId: string;
+  lat: number;
+  lon: number;
+  issueTime: number;
+  text: string;
+}
+
+function extractXmlTag(block: string, tag: string): string {
+  const open = `<${tag}>`;
+  const close = `</${tag}>`;
+  const start = block.indexOf(open);
+  if (start === -1) return '';
+  const valStart = start + open.length;
+  const end = block.indexOf(close, valStart);
+  if (end === -1) return '';
+  let raw = block.slice(valStart, end).trim();
+  if (raw.startsWith('<![CDATA[') && raw.endsWith(']]>')) {
+    raw = raw.slice(9, -3).trim();
+  } else if (raw.includes('&')) {
+    raw = raw
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, '&');
+  }
+  return raw;
+}
+
+/**
+ * Fast-scans AWC's global `tafs.cache.xml` (~2.7k TAFs, ~300 KB gzipped) in a single pass
+ * using indexOf (no DOM parser / regex backtracking), keeping US/North America TAFs (AK, HI, CONUS).
+ */
+export function parseTafCacheXml(xmlText: string): TafCacheEntry[] {
+  if (!xmlText || (!xmlText.includes('<TAF>') && !xmlText.includes('<data '))) {
+    throw new Error('Invalid TAF cache XML');
+  }
+
+  const byIcao = new Map<string, TafCacheEntry>();
+  let pos = 0;
+
+  while (true) {
+    const start = xmlText.indexOf('<TAF>', pos);
+    if (start === -1) break;
+    const end = xmlText.indexOf('</TAF>', start + 5);
+    if (end === -1) break;
+
+    const block = xmlText.slice(start + 5, end);
+    pos = end + 6;
+
+    const icaoId = extractXmlTag(block, 'station_id').toUpperCase();
+    if (!VALID_ICAO_RE.test(icaoId)) continue;
+
+    const lat = Number(extractXmlTag(block, 'latitude'));
+    const lon = Number(extractXmlTag(block, 'longitude'));
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      lat < US_TAF_MIN_LAT ||
+      lat > US_TAF_MAX_LAT ||
+      lon < US_TAF_MIN_LON ||
+      lon > US_TAF_MAX_LON
+    ) {
+      continue;
+    }
+
+    const text = extractXmlTag(block, 'raw_text').replace(/\r\n/g, '\n').trim();
+    if (!text) continue;
+
+    const issueMs = Date.parse(extractXmlTag(block, 'issue_time'));
+    const issueTime = Number.isFinite(issueMs) ? Math.floor(issueMs / 1000) : 0;
+
+    const prev = byIcao.get(icaoId);
+    if (!prev || issueTime > prev.issueTime) {
+      byIcao.set(icaoId, {
+        icaoId,
+        lat: Math.round(lat * 10000) / 10000,
+        lon: Math.round(lon * 10000) / 10000,
+        issueTime,
+        text,
+      });
+    }
+  }
+
+  return Array.from(byIcao.values());
+}
+
+export function validateTafCacheEntries(
+  entries: readonly TafCacheEntry[],
+  prevCount = 0
+): void {
+  if (entries.length < MIN_CONUS_TAF_STATIONS) {
+    throw new Error(
+      `TAF cache sanity check failed: got ${entries.length} stations (min ${MIN_CONUS_TAF_STATIONS})`
+    );
+  }
+  if (prevCount >= MIN_CONUS_TAF_STATIONS) {
+    const minFromPrev = Math.floor(prevCount * MIN_METAR_RATIO_OF_PREV);
+    if (entries.length < minFromPrev) {
+      throw new Error(
+        `TAF cache sanity check failed: station count dropped from ${prevCount} to ${entries.length} (min ${minFromPrev})`
+      );
+    }
+  }
+}
 const VALID_ICAO_RE = /^[A-Z0-9]{4}$/;
 
 export function isValidIcaoId(raw: string | null | undefined): raw is string {

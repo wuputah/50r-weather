@@ -18,15 +18,17 @@ import {
   isHomeAirport,
   mergeMetarObservationsByKey,
   resolveActiveMetar,
+  resolveActiveTaf,
 } from '~/lib/airportSearch';
 import { getMockWeather } from '~/lib/mock';
 import { fresh } from '~/lib/time';
 import { getWeatherSnapshot } from '~/server/weather.functions';
-import type { CacheEntry, MetarObservation, WeatherCache } from '~/types/weather';
+import type { CacheEntry, MetarObservation, TafEntry, WeatherCache } from '~/types/weather';
 
 const RADAR_EXPAND_TIMEOUT_MS = 5 * 60 * 1000;
 const WEATHER_POLL_INTERVAL_MS = 30 * 1000;
 const WORKER_WEATHER_TTL_MS = 5 * 60 * 1000;
+const TAFS_CONUS_TTL_MS = 15 * 60 * 1000;
 const WORKER_WEATHER_JITTER_MIN_MS = 1_000;
 const WORKER_WEATHER_JITTER_RANGE_MS = 20_000;
 const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
@@ -35,31 +37,21 @@ const WEATHER_FETCH_URL = WEATHER_URL || (API_BASE ? `${API_BASE}/api/weather` :
 const METAR_CONUS_URL =
   (import.meta.env.VITE_METAR_CONUS_URL || '').trim() ||
   (API_BASE ? `${API_BASE}/api/metars-conus` : '/api/metars-conus');
+const TAFS_CONUS_URL =
+  (import.meta.env.VITE_TAFS_CONUS_URL || '').trim() ||
+  (API_BASE ? `${API_BASE}/api/tafs-conus` : '/api/tafs-conus');
 const AIRPORTS_INDEX_URL =
   (import.meta.env.VITE_AIRPORTS_INDEX_URL || '').trim() ||
   (API_BASE ? `${API_BASE}/api/airports-index` : '/api/airports-index');
 const METAR_DETAIL_URL =
   (import.meta.env.VITE_METAR_DETAIL_URL || '').trim() ||
   (API_BASE ? `${API_BASE}/api/metar` : '/api/metar');
-const TAF_DETAIL_URL =
-  (import.meta.env.VITE_TAF_DETAIL_URL || '').trim() ||
-  (API_BASE ? `${API_BASE}/api/taf` : '/api/taf');
-const TAF_CACHE_TTL_MS = 10 * 60 * 1000;
 const VALID_ICAO_RE = /^[A-Z0-9]{4}$/;
 
 interface RemoteMetarCache {
   icaoId: string;
   data: MetarObservation[];
   fetched: number;
-  error?: string;
-}
-
-interface RemoteTafEntry {
-  icaoId: string;
-  text: string;
-  fetched: number;
-  distanceNm?: number | null;
-  isBorrowed?: boolean;
   error?: string;
 }
 
@@ -132,15 +124,13 @@ function DashboardPage() {
   const [loadingAirportsIndex, setLoadingAirportsIndex] = useState(false);
   const [remoteMetarCache, setRemoteMetarCache] = useState<RemoteMetarCache | null>(null);
   const [loadingRemoteMetar, setLoadingRemoteMetar] = useState(false);
-  const [remoteTafByKey, setRemoteTafByKey] = useState<Record<string, RemoteTafEntry>>({});
-  const remoteTafByKeyRef = useRef(remoteTafByKey);
-  remoteTafByKeyRef.current = remoteTafByKey;
-  const [loadingRemoteTaf, setLoadingRemoteTaf] = useState(false);
   const [searchResetSignal, setSearchResetSignal] = useState(0);
 
   const burnIn = useBurnIn();
   const nextWeatherFetchAtMsRef = useRef(0);
   const nextConusFetchAtMsRef = useRef(0);
+  const nextTafConusFetchAtMsRef = useRef(0);
+  const tafConusEtagRef = useRef<string | null>(null);
   const airportsIndexRequestedRef = useRef(false);
   const mockData = getMockWeather(mock, nowMs);
   const isMock = Boolean(mockData);
@@ -455,6 +445,151 @@ function DashboardPage() {
     };
   }, [expanded]);
 
+  // Lazily load US/North America TAF cache (from tafs.cache.xml) for instant exact/nearest TAF resolution
+  useEffect(() => {
+    if (burnIn.sleepActive || isMock || !hasLocalMetar) return;
+
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let idleId: number | null = null;
+    let controller: AbortController | null = null;
+
+    const cancelScheduled = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (idleId !== null && typeof cancelIdleCallback === 'function') {
+        cancelIdleCallback(idleId);
+        idleId = null;
+      }
+    };
+
+    const scheduleIdleFetch = () => {
+      if (!active) return;
+      cancelScheduled();
+      if (typeof requestIdleCallback === 'function') {
+        idleId = requestIdleCallback(
+          () => {
+            idleId = null;
+            void refreshTafsConus();
+          },
+          { timeout: 3_500 }
+        );
+      } else {
+        timer = setTimeout(() => {
+          timer = null;
+          void refreshTafsConus();
+        }, 1_800);
+      }
+    };
+
+    const scheduleNext = (delayMs: number) => {
+      if (!active) return;
+      cancelScheduled();
+      timer = setTimeout(() => {
+        timer = null;
+        void refreshTafsConus();
+      }, delayMs);
+    };
+
+    const refreshTafsConus = async () => {
+      if (!active) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+
+      controller?.abort();
+      const ac = new AbortController();
+      controller = ac;
+
+      let nextDelayMs =
+        TAFS_CONUS_TTL_MS +
+        WORKER_WEATHER_JITTER_MIN_MS +
+        Math.random() * WORKER_WEATHER_JITTER_RANGE_MS;
+      try {
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (tafConusEtagRef.current) {
+          headers['If-None-Match'] = tafConusEtagRef.current;
+        }
+        const res = await fetch(TAFS_CONUS_URL, {
+          headers,
+          signal: ac.signal,
+        });
+        if (res.status === 304) {
+          // Cache unchanged — keep existing snapshot and wait another full TAF interval
+          if (active) {
+            nextDelayMs =
+              TAFS_CONUS_TTL_MS +
+              WORKER_WEATHER_JITTER_MIN_MS +
+              Math.random() * WORKER_WEATHER_JITTER_RANGE_MS;
+          }
+        } else {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const etag = res.headers.get('etag');
+          if (etag) tafConusEtagRef.current = etag;
+          const payload = (await res.json()) as { data?: TafEntry[]; fetched?: number };
+          if (active && Array.isArray(payload.data) && payload.data.length > 0) {
+            const fetchedSec =
+              typeof payload.fetched === 'number' && payload.fetched > 0
+                ? payload.fetched
+                : Date.now() / 1000;
+            const entry = { data: payload.data, fetched: fetchedSec };
+            const ageMs = Math.max(0, Date.now() - fetchedSec * 1000);
+            const remainingMs = Math.max(0, TAFS_CONUS_TTL_MS - ageMs);
+            nextDelayMs = Math.max(
+              WEATHER_POLL_INTERVAL_MS,
+              remainingMs + WORKER_WEATHER_JITTER_MIN_MS + Math.random() * WORKER_WEATHER_JITTER_RANGE_MS
+            );
+            setServerCache((prev) => ({
+              ...prev,
+              tafConus: entry,
+            }));
+          } else if (active) {
+            nextDelayMs = WEATHER_POLL_INTERVAL_MS;
+          }
+        }
+      } catch {
+        if (!active || ac.signal.aborted) return;
+        nextDelayMs = 60_000;
+      }
+
+      if (active && !ac.signal.aborted) {
+        nextTafConusFetchAtMsRef.current = Date.now() + nextDelayMs;
+        scheduleNext(nextDelayMs);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && active) {
+        const remaining = nextTafConusFetchAtMsRef.current - Date.now();
+        if (remaining <= 0) {
+          scheduleIdleFetch();
+        } else {
+          scheduleNext(remaining);
+        }
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+
+    const remaining = nextTafConusFetchAtMsRef.current - Date.now();
+    if (remaining <= 0) {
+      scheduleIdleFetch();
+    } else {
+      scheduleNext(remaining);
+    }
+
+    return () => {
+      active = false;
+      controller?.abort();
+      cancelScheduled();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+    };
+  }, [burnIn.sleepActive, hasLocalMetar, isMock]);
+
   // Lazily warm the static US airport directory on idle after initial local weather renders
   useEffect(() => {
     if (burnIn.sleepActive || !hasLocalMetar) return;
@@ -640,123 +775,25 @@ function DashboardPage() {
       ? remoteMetarCache.fetched
       : activeData.metar?.fetched;
 
-  const tafPrimaryId = useMemo(() => {
-    if (isMock || isHome) return '';
-    const candidate = (activeAirport.icaoId || activeAirport.id).trim().toUpperCase();
-    return VALID_ICAO_RE.test(candidate) ? candidate : '';
-  }, [isMock, isHome, activeAirport.icaoId, activeAirport.id]);
+  const conusTafs = useMemo(
+    () => (isMock ? [] : fresh(activeData, 'tafConus', 10800, nowMs) || []),
+    [activeData, isMock, nowMs]
+  );
 
-  const tafCacheKey =
-    isMock || isHome
-      ? ''
-      : `${tafPrimaryId}|${activeAirport.lat.toFixed(3)},${activeAirport.lon.toFixed(3)}`;
+  const resolvedTaf = useMemo(
+    () => (isMock || isHome ? null : resolveActiveTaf(activeAirport, conusTafs, 150)),
+    [isMock, isHome, activeAirport, conusTafs]
+  );
 
-  // Fetch TAF on demand for non-home airports; server falls back to closest TAF within 150 NM
-  useEffect(() => {
-    if (!tafCacheKey || burnIn.sleepActive) {
-      setLoadingRemoteTaf(false);
-      return;
-    }
-
-    let active = true;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let controller: AbortController | null = null;
-
-    const params = new URLSearchParams();
-    if (tafPrimaryId) params.set('id', tafPrimaryId);
-    params.set('lat', activeAirport.lat.toFixed(4));
-    params.set('lon', activeAirport.lon.toFixed(4));
-    const requestUrl = `${TAF_DETAIL_URL}?${params.toString()}`;
-
-    const scheduleNext = (delayMs: number) => {
-      if (!active) return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        void pollTaf();
-      }, delayMs);
-    };
-
-    const pollTaf = async () => {
-      if (!active) return;
-      controller?.abort();
-      const ac = new AbortController();
-      controller = ac;
-      setLoadingRemoteTaf(true);
-      let nextDelayMs = TAF_CACHE_TTL_MS;
-
-      try {
-        const res = await fetch(requestUrl, {
-          headers: { Accept: 'application/json' },
-          signal: ac.signal,
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const payload = (await res.json()) as {
-          icaoId?: string;
-          fetched?: number;
-          text?: string;
-          distanceNm?: number | null;
-          isBorrowed?: boolean;
-        };
-        if (active) {
-          const entry: RemoteTafEntry = {
-            icaoId: (payload.icaoId || tafPrimaryId || activeAirport.id).toUpperCase(),
-            text: typeof payload.text === 'string' ? payload.text.trim() : '',
-            fetched:
-              typeof payload.fetched === 'number' && payload.fetched > 0
-                ? payload.fetched
-                : Date.now() / 1000,
-            distanceNm: payload.distanceNm ?? null,
-            isBorrowed: Boolean(payload.isBorrowed),
-          };
-          setRemoteTafByKey((prev) => ({ ...prev, [tafCacheKey]: entry }));
-        }
-      } catch (err) {
-        if (!active || ac.signal.aborted) return;
-        nextDelayMs = WEATHER_POLL_INTERVAL_MS;
-        const message = err instanceof Error ? err.message : String(err);
-        setRemoteTafByKey((prev) => {
-          const existing = prev[tafCacheKey];
-          return {
-            ...prev,
-            [tafCacheKey]: existing
-              ? { ...existing, error: message }
-              : { icaoId: tafPrimaryId || activeAirport.id, text: '', fetched: 0, error: message },
-          };
-        });
-      } finally {
-        if (active) setLoadingRemoteTaf(false);
-      }
-
-      scheduleNext(nextDelayMs);
-    };
-
-    const existing = remoteTafByKeyRef.current[tafCacheKey];
-    if (existing && existing.fetched > 0 && Date.now() - existing.fetched * 1000 < TAF_CACHE_TTL_MS) {
-      setLoadingRemoteTaf(false);
-      const remaining = Math.max(1_000, TAF_CACHE_TTL_MS - (Date.now() - existing.fetched * 1000));
-      scheduleNext(remaining);
-    } else {
-      void pollTaf();
-    }
-
-    return () => {
-      active = false;
-      controller?.abort();
-      if (timer) clearTimeout(timer);
-    };
-  }, [tafCacheKey, tafPrimaryId, activeAirport.id, activeAirport.lat, activeAirport.lon, burnIn.sleepActive]);
-
-  const activeTafEntry = tafCacheKey ? remoteTafByKey[tafCacheKey] : undefined;
   const activeTafOverride =
-    !isMock && !isHome && tafCacheKey
+    !isMock && !isHome
       ? {
-          icaoId: activeTafEntry?.icaoId ?? (tafPrimaryId || activeAirport.id),
-          text: activeTafEntry?.text ?? '',
-          distanceNm: activeTafEntry?.distanceNm ?? null,
-          isBorrowed: activeTafEntry?.isBorrowed ?? false,
-          loading: loadingRemoteTaf && !activeTafEntry?.fetched,
-          error: activeTafEntry?.error,
+          icaoId: resolvedTaf?.icaoId ?? (activeAirport.icaoId || activeAirport.id),
+          text: resolvedTaf?.text ?? '',
+          distanceNm: resolvedTaf?.distanceNm ?? null,
+          isBorrowed: resolvedTaf?.isBorrowed ?? false,
+          loading: !activeData.tafConus?.fetched,
+          error: !activeData.tafConus?.data ? activeData.tafConus?.error : undefined,
         }
       : undefined;
 

@@ -5,6 +5,7 @@ import {
   awcTafUrl,
   isValidIcaoId,
   normalizeAwcMetarJson,
+  parseTafCacheXml,
   selectNearestAwcTaf,
 } from '~/server/metarDetail';
 import {
@@ -13,9 +14,11 @@ import {
   awcTafUrl as workerAwcTafUrl,
   isValidIcaoId as workerIsValidIcaoId,
   normalizeAwcMetarJson as workerNormalizeAwcMetarJson,
+  parseTafCacheXml as workerParseTafCacheXml,
   selectNearestAwcTaf as workerSelectNearestAwcTaf,
+  validateTafCacheEntries,
 } from '../worker/src/metar';
-import { resolveTafCandidates } from '~/lib/airportSearch';
+import { resolveActiveTaf, resolveTafCandidates } from '~/lib/airportSearch';
 
 describe('METAR detail validation & URL helpers', () => {
   it('validates 4-character alphanumeric ICAO IDs', () => {
@@ -83,6 +86,47 @@ describe('METAR detail validation & URL helpers', () => {
       expect(fn(payload, 30.0282, -97.167, 5)).toBeNull();
       expect(fn([], 30.0282, -97.167, 150)).toBeNull();
     }
+  });
+
+  it('parses tafs.cache.xml, filters to US bounds, deduplicates newest issueTime, and resolves nearest TAF instantly', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?><response><data num_results="4">
+      <TAF><raw_text><![CDATA[TAF KAUS 252300Z OLD]]></raw_text><station_id>KAUS</station_id><issue_time>2026-12-25T23:00:00.000Z</issue_time><latitude>30.1831</latitude><longitude>-97.6806</longitude></TAF>
+      <TAF><raw_text><![CDATA[TAF KAUS 252344Z NEW]]></raw_text><station_id>KAUS</station_id><issue_time>2026-12-25T23:44:00.000Z</issue_time><latitude>30.1831</latitude><longitude>-97.6806</longitude></TAF>
+      <TAF><raw_text><![CDATA[TAF KCLL 252320Z ...]]></raw_text><station_id>KCLL</station_id><issue_time>2026-12-25T23:20:00.000Z</issue_time><latitude>30.5912</latitude><longitude>-96.3631</longitude></TAF>
+      <TAF><raw_text><![CDATA[TAF EGLL 252300Z ...]]></raw_text><station_id>EGLL</station_id><issue_time>2026-12-25T23:00:00.000Z</issue_time><latitude>51.47</latitude><longitude>-0.45</longitude></TAF>
+    </data></response>`;
+
+    for (const fn of [parseTafCacheXml, workerParseTafCacheXml]) {
+      const entries = fn(xml);
+      expect(entries.map((e) => e.icaoId).sort()).toEqual(['KAUS', 'KCLL']);
+      const kaus = entries.find((e) => e.icaoId === 'KAUS')!;
+      expect(kaus.text).toBe('TAF KAUS 252344Z NEW');
+      expect(kaus.issueTime).toBe(Math.floor(Date.parse('2026-12-25T23:44:00.000Z') / 1000));
+
+      const exact = resolveActiveTaf(
+        { id: 'KAUS', icaoId: 'KAUS', name: 'Austin', lat: 30.1831, lon: -97.6806 },
+        entries
+      );
+      expect(exact).toEqual({
+        icaoId: 'KAUS',
+        text: 'TAF KAUS 252344Z NEW',
+        distanceNm: 0,
+        isBorrowed: false,
+      });
+
+      const borrowed = resolveActiveTaf(
+        { id: '84R', icaoId: 'K84R', faaId: '84R', name: 'Smithville', lat: 30.0282, lon: -97.167 },
+        entries
+      );
+      expect(borrowed?.icaoId).toBe('KAUS');
+      expect(borrowed?.isBorrowed).toBe(true);
+      expect(borrowed?.distanceNm).toBeGreaterThan(20);
+      expect(borrowed?.distanceNm).toBeLessThan(35);
+
+      expect(() => fn('<html>502 Bad Gateway</html>')).toThrow('Invalid TAF cache XML');
+    }
+
+    expect(() => validateTafCacheEntries([])).toThrow('min 200');
   });
 
   it('normalizes AWC JSON records, detects VRB wind, deduplicates, and sorts newest first', () => {

@@ -121,10 +121,19 @@ export interface CacheEntry<T> {
   error?: string;
 }
 
+export interface TafEntry {
+  icaoId: string;
+  lat: number;
+  lon: number;
+  issueTime: number;
+  text: string;
+}
+
 export interface WeatherCache {
   metar?: CacheEntry<MetarObservation[]>;
   metarConus?: CacheEntry<MetarObservation[]>;
   taf?: CacheEntry<string>;
+  tafConus?: CacheEntry<TafEntry[]>;
   grid?: CacheEntry<NwsGridData>;
   radar?: CacheEntry<RadarMetaData>;
   aloft?: CacheEntry<AloftData>;

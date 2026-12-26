@@ -1,6 +1,7 @@
 import {
   AWC_METAR_CSV_URL,
   AWC_STATION_INFO_URL,
+  AWC_TAF_XML_URL,
   FIELD_LAT,
   FIELD_LON,
   WEATHER_FEED_KEYS,
@@ -14,12 +15,15 @@ import {
   normalizeAwcMetarJson,
   parseMetarCsvAll,
   parseStationMetaJson,
+  parseTafCacheXml,
   selectNearestAwcTaf,
   validateConusMetarObservations,
   validateMetarObservations,
+  validateTafCacheEntries,
   type MetarObs,
   type ParsedMetarCsv,
   type StationMeta,
+  type TafCacheEntry,
   type WeatherFeedKey,
   type WeatherSnapshotPayload,
 } from './metar';
@@ -44,11 +48,14 @@ const MAX_POS_AGE_SEC = 60;
 
 const WEATHER_OBJECT_KEY = 'weather.json';
 const CONUS_METAR_OBJECT_KEY = 'metars-conus.json';
+const CONUS_TAF_OBJECT_KEY = 'tafs-conus.json';
 const AIRPORTS_INDEX_OBJECT_KEY = 'airports-index.json';
 const STATION_META_KEY = 'station-meta.json';
 const STATION_META_TTL_SEC = 7 * 24 * 60 * 60;
 const WEATHER_EDGE_CACHE_TTL_SEC = 60;
 const WEATHER_CRON_INTERVAL_SEC = 300;
+const TAF_CONUS_REFRESH_INTERVAL_SEC = 900;
+const TAF_CONUS_EDGE_CACHE_TTL_SEC = 300;
 const AIRPORTS_INDEX_CACHE_TTL_SEC = 86_400;
 const METAR_DETAIL_CACHE_TTL_SEC = 60;
 const TAF_DETAIL_CACHE_TTL_SEC = 300;
@@ -58,7 +65,8 @@ const TFR_TEXT_CACHE_TTL_SEC = 600;
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Headers': 'Content-Type, If-None-Match, If-Modified-Since',
+  'Access-Control-Expose-Headers': 'ETag, X-Fetched-At, X-Source',
 };
 
 interface StationMetaCache {
@@ -120,6 +128,86 @@ async function readPrevConusCount(bucket: R2Bucket): Promise<number> {
     return Array.isArray(parsed?.data) ? parsed.data.length : 0;
   } catch {
     return 0;
+  }
+}
+
+async function readPrevTafConusMeta(bucket: R2Bucket): Promise<{
+  count: number;
+  fetchedAt: number;
+  etag?: string;
+  lastModified?: string;
+}> {
+  try {
+    const obj = await bucket.get(CONUS_TAF_OBJECT_KEY);
+    if (!obj) return { count: 0, fetchedAt: 0 };
+    const parsed = (await obj.json()) as { data?: unknown; fetched?: number };
+    const count = Array.isArray(parsed?.data) ? parsed.data.length : 0;
+    const fetchedAt =
+      Number(obj.customMetadata?.fetchedAt) ||
+      (isNum(parsed?.fetched) ? Math.floor(parsed.fetched) : 0);
+    return {
+      count,
+      fetchedAt,
+      etag: obj.customMetadata?.upstreamEtag,
+      lastModified: obj.customMetadata?.upstreamLastModified,
+    };
+  } catch {
+    return { count: 0, fetchedAt: 0 };
+  }
+}
+
+type ConusTafFetchResult =
+  | { status: 'not_modified' }
+  | { status: 'skipped' }
+  | { status: 'updated'; entries: TafCacheEntry[]; etag?: string; lastModified?: string };
+
+async function fetchConusTafsFromXml(
+  prevMeta: { count: number; fetchedAt: number; etag?: string; lastModified?: string },
+  nowSec: number
+): Promise<ConusTafFetchResult> {
+  if (
+    prevMeta.count >= 200 &&
+    prevMeta.fetchedAt > 0 &&
+    nowSec - prevMeta.fetchedAt < TAF_CONUS_REFRESH_INTERVAL_SEC
+  ) {
+    return { status: 'skipped' };
+  }
+
+  const conditionalHeaders: Record<string, string> = {};
+  if (prevMeta.etag) conditionalHeaders['If-None-Match'] = prevMeta.etag;
+  if (prevMeta.lastModified) conditionalHeaders['If-Modified-Since'] = prevMeta.lastModified;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Request timed out')), 15_000);
+  try {
+    const res = await fetch(AWC_TAF_XML_URL, {
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'application/xml, text/xml;q=0.9, */*;q=0.8',
+        ...conditionalHeaders,
+      },
+      signal: controller.signal,
+    });
+    if (res.status === 304) {
+      return { status: 'not_modified' };
+    }
+    if (!res.ok && res.status !== 204) {
+      throw new Error(`HTTP ${res.status} ${res.statusText}`);
+    }
+    if (res.status === 204) {
+      throw new Error('Empty TAF cache XML response (HTTP 204)');
+    }
+    const xmlText = await res.text();
+    const entries = parseTafCacheXml(xmlText);
+    validateTafCacheEntries(entries, prevMeta.count);
+    return {
+      status: 'updated',
+      entries,
+      etag: res.headers.get('etag') ?? undefined,
+      lastModified: res.headers.get('last-modified') ?? undefined,
+    };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -240,9 +328,10 @@ function getLatestFetchedSec(snapshot: WeatherSnapshotPayload): number {
 async function refreshWeatherSnapshot(env: Env, trigger: string): Promise<RefreshResult> {
   const startedMs = Date.now();
   const nowSec = startedMs / 1000;
-  const [prev, prevConusCount] = await Promise.all([
+  const [prev, prevConusCount, prevTafConusMeta] = await Promise.all([
     readPrevSnapshot(env.WEATHER_BUCKET),
     readPrevConusCount(env.WEATHER_BUCKET),
+    readPrevTafConusMeta(env.WEATHER_BUCKET),
   ]);
   const prevMetarCount = Array.isArray(prev?.metar?.data) ? prev.metar.data.length : 0;
   const stationMeta = await loadStationMeta(env.WEATHER_BUCKET, prev, nowSec);
@@ -262,15 +351,65 @@ async function refreshWeatherSnapshot(env: Env, trigger: string): Promise<Refres
     });
   };
 
-  const [metarRes, tafRes, sigmetRes, airmetRes, tfrRes] = await Promise.allSettled([
+  const [metarRes, tafRes, tafConusRes, sigmetRes, airmetRes, tfrRes] = await Promise.allSettled([
     fetchMetarsFromCsv(prevMetarCount, stationMeta),
     fetchUpstream(AWC_TAF_URL, 'text/plain').then(async (r) =>
       (await r.text()).replace(/\r\n/g, '\n').trim()
     ),
+    fetchConusTafsFromXml(prevTafConusMeta, nowSec),
     fetchAdvisory(AWC_SIGMET_URL),
     fetchAdvisory(AWC_AIRMET_URL),
     fetchEnrichedTfrs(),
   ]);
+
+  let tafConusCount = prevTafConusMeta.count;
+  let tafConusWrote = false;
+  let tafConusStatus = 'error';
+  if (tafConusRes.status === 'fulfilled') {
+    tafConusStatus = tafConusRes.value.status;
+    if (tafConusRes.value.status === 'updated') {
+      try {
+        await env.WEATHER_BUCKET.put(
+          CONUS_TAF_OBJECT_KEY,
+          JSON.stringify({ fetched: nowSec, data: tafConusRes.value.entries }),
+          {
+            httpMetadata: {
+              contentType: 'application/json; charset=utf-8',
+              cacheControl: `public, max-age=${TAF_CONUS_EDGE_CACHE_TTL_SEC}`,
+            },
+            customMetadata: {
+              fetchedAt: String(Math.floor(nowSec)),
+              ...(tafConusRes.value.etag ? { upstreamEtag: tafConusRes.value.etag } : {}),
+              ...(tafConusRes.value.lastModified
+                ? { upstreamLastModified: tafConusRes.value.lastModified }
+                : {}),
+            },
+          }
+        );
+        tafConusCount = tafConusRes.value.entries.length;
+        tafConusWrote = true;
+      } catch (err) {
+        console.log(
+          JSON.stringify({
+            level: 'warn',
+            event: 'conus_taf_write_skipped',
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
+    }
+  } else {
+    console.log(
+      JSON.stringify({
+        level: 'warn',
+        event: 'conus_taf_refresh_failed',
+        error:
+          tafConusRes.reason instanceof Error
+            ? tafConusRes.reason.message
+            : String(tafConusRes.reason),
+      })
+    );
+  }
 
   let conusCount = prevConusCount;
   let conusWrote = false;
@@ -360,6 +499,9 @@ async function refreshWeatherSnapshot(env: Env, trigger: string): Promise<Refres
       prevMetarCount,
       conusCount,
       conusWrote,
+      tafConusCount,
+      tafConusWrote,
+      tafConusStatus,
       wrote: merged.shouldWrite,
       fallbacks: merged.fallbacks,
       feeds: feedSummary,
@@ -606,6 +748,71 @@ async function handleMetarsConus(env: Env): Promise<Response> {
   });
 }
 
+async function handleTafsConus(env: Env, request: Request): Promise<Response> {
+  const obj = await env.WEATHER_BUCKET.get(CONUS_TAF_OBJECT_KEY);
+  if (obj) {
+    const etag = obj.httpEtag;
+    const fetchedAtSec = Number(obj.customMetadata?.fetchedAt);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const remainingSec =
+      Number.isFinite(fetchedAtSec) && fetchedAtSec > 0
+        ? Math.max(
+            0,
+            Math.min(
+              TAF_CONUS_EDGE_CACHE_TTL_SEC,
+              TAF_CONUS_REFRESH_INTERVAL_SEC - (nowSec - Math.floor(fetchedAtSec))
+            )
+          )
+        : TAF_CONUS_EDGE_CACHE_TTL_SEC;
+
+    const baseHeaders: Record<string, string> = {
+      'Cache-Control': `public, max-age=${remainingSec}`,
+      ...(etag ? { ETag: etag } : {}),
+      ...(Number.isFinite(fetchedAtSec) && fetchedAtSec > 0
+        ? { 'X-Fetched-At': String(Math.floor(fetchedAtSec)) }
+        : {}),
+      'X-Source': 'r2',
+      ...CORS_HEADERS,
+    };
+
+    const ifNoneMatch = request.headers.get('If-None-Match');
+    if (etag && ifNoneMatch && ifNoneMatch.split(',').some((t) => t.trim() === etag || t.trim() === '*')) {
+      return new Response(null, { status: 304, headers: baseHeaders });
+    }
+
+    return new Response(await obj.text(), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        ...baseHeaders,
+      },
+    });
+  }
+
+  await refreshWeatherSnapshot(env, 'cold_start_tafs_conus');
+  const seeded = await env.WEATHER_BUCKET.get(CONUS_TAF_OBJECT_KEY);
+  if (!seeded) {
+    return new Response(JSON.stringify({ error: 'CONUS TAF snapshot unavailable' }), {
+      status: 502,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        ...CORS_HEADERS,
+      },
+    });
+  }
+  return new Response(await seeded.text(), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': `public, max-age=${TAF_CONUS_EDGE_CACHE_TTL_SEC}`,
+      ...(seeded.httpEtag ? { ETag: seeded.httpEtag } : {}),
+      'X-Source': 'refresh',
+      ...CORS_HEADERS,
+    },
+  });
+}
+
 async function handleAirportsIndex(env: Env): Promise<Response> {
   const obj = await env.WEATHER_BUCKET.get(AIRPORTS_INDEX_OBJECT_KEY);
   if (!obj) {
@@ -810,6 +1017,7 @@ export default {
     if (
       url.pathname !== '/api/weather' &&
       url.pathname !== '/api/metars-conus' &&
+      url.pathname !== '/api/tafs-conus' &&
       url.pathname !== '/api/airports-index' &&
       url.pathname !== '/api/metar' &&
       url.pathname !== '/api/taf' &&
@@ -822,6 +1030,7 @@ export default {
     if (
       url.pathname === '/api/weather' ||
       url.pathname === '/api/metars-conus' ||
+      url.pathname === '/api/tafs-conus' ||
       url.pathname === '/api/airports-index'
     ) {
       try {
@@ -830,7 +1039,9 @@ export default {
             ? await handleWeather(env)
             : url.pathname === '/api/metars-conus'
               ? await handleMetarsConus(env)
-              : await handleAirportsIndex(env);
+              : url.pathname === '/api/tafs-conus'
+                ? await handleTafsConus(env, request)
+                : await handleAirportsIndex(env);
         return request.method === 'HEAD'
           ? new Response(null, { status: response.status, headers: response.headers })
           : response;

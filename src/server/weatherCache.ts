@@ -6,8 +6,14 @@ import {
   RADAR_METAR_RADIUS_NM,
 } from '~/config/station';
 import { distanceNm } from '~/lib/radarMath';
+import { AWC_TAF_XML_URL, parseTafCacheXml } from '~/server/metarDetail';
 import { enrichTfrFeatureCollection } from '~/server/tfrDetail';
-import type { AdvisoryFeatureCollection, MetarObservation, WeatherCache } from '~/types/weather';
+import type {
+  AdvisoryFeatureCollection,
+  MetarObservation,
+  TafEntry,
+  WeatherCache,
+} from '~/types/weather';
 
 export type ServerFeedKey = 'metar' | 'taf' | 'sigmet' | 'airmet' | 'tfr';
 
@@ -64,8 +70,8 @@ export const AVIATION_FEEDS: Record<ServerFeedKey, FeedSpec> = {
     timeoutMs: 20_000,
   },
   taf: {
-    url: 'https://aviationweather.gov/api/data/taf?ids=KAUS',
-    intervalMs: 600_000,
+    url: AWC_TAF_XML_URL,
+    intervalMs: 900_000,
     timeoutMs: 20_000,
   },
   sigmet: {
@@ -91,6 +97,9 @@ const USER_AGENT = 'LFC-TV clubhouse display';
 interface WeatherRuntime {
   cache: Pick<WeatherCache, ServerFeedKey>;
   metarConus?: { data: MetarObservation[]; fetched: number };
+  tafConus?: { data: TafEntry[]; fetched: number };
+  tafXmlEtag?: string;
+  tafXmlLastModified?: string;
   started: boolean;
   timers: Map<ServerFeedKey, ReturnType<typeof setTimeout>>;
   abortController: AbortController;
@@ -120,7 +129,8 @@ async function fetchWithTimeout(
   url: string,
   accept: string,
   timeoutMs: number,
-  parentSignal: AbortSignal
+  parentSignal: AbortSignal,
+  extraHeaders: Record<string, string> = {}
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs);
@@ -132,10 +142,11 @@ async function fetchWithTimeout(
       headers: {
         'User-Agent': USER_AGENT,
         Accept: accept,
+        ...extraHeaders,
       },
       signal: controller.signal,
     });
-    if (!res.ok && res.status !== 204) {
+    if (!res.ok && res.status !== 204 && res.status !== 304) {
       throw new Error(`HTTP ${res.status} ${res.statusText}`);
     }
     return res;
@@ -550,6 +561,7 @@ export interface FetchServerFeedOptions {
   prevTfr?: AdvisoryFeatureCollection | null;
   stationNames?: Readonly<Record<string, string>>;
   onConusMetars?: (obs: MetarObservation[]) => void;
+  onConusTafs?: (tafs: TafEntry[]) => void;
 }
 
 export async function fetchServerFeed(
@@ -600,16 +612,41 @@ export async function fetchServerFeed(
     return result.local;
   }
 
+  const conditionalHeaders: Record<string, string> = {};
+  if (key === 'taf') {
+    const rt = getRuntime();
+    if (rt.tafXmlEtag) conditionalHeaders['If-None-Match'] = rt.tafXmlEtag;
+    if (rt.tafXmlLastModified) conditionalHeaders['If-Modified-Since'] = rt.tafXmlLastModified;
+  }
+
   const res = await fetchWithTimeout(
     spec.url,
-    key === 'taf' ? 'text/plain' : 'application/json',
+    key === 'taf' ? 'application/xml, text/xml;q=0.9, text/plain;q=0.8, */*;q=0.7' : 'application/json',
     spec.timeoutMs,
-    signal
+    signal,
+    conditionalHeaders
   );
 
   if (key === 'taf') {
-    const text = await res.text();
-    return text.replace(/\r\n/g, '\n').trim();
+    const rt = getRuntime();
+    if (res.status === 304) {
+      return rt.cache.taf?.data ?? '';
+    }
+    const etag = res.headers.get('etag');
+    const lastModified = res.headers.get('last-modified');
+    if (etag) rt.tafXmlEtag = etag;
+    if (lastModified) rt.tafXmlLastModified = lastModified;
+
+    const raw = await res.text();
+    if (raw.includes('<TAF>')) {
+      const entries = parseTafCacheXml(raw);
+      if (options?.onConusTafs && entries.length >= 200) {
+        options.onConusTafs(entries);
+      }
+      const kaus = entries.find((e) => e.icaoId === 'KAUS');
+      return kaus?.text ?? '';
+    }
+    return raw.replace(/\r\n/g, '\n').trim();
   }
 
   let data: unknown;
@@ -683,9 +720,18 @@ async function pollOne(key: ServerFeedKey, spec: FeedSpec): Promise<void> {
               }
             },
           }
-        : key === 'tfr' && prevTfr
-          ? { prevTfr }
-          : undefined
+        : key === 'taf'
+          ? {
+              onConusTafs: (tafs) => {
+                const prevTafs = rt.tafConus?.data.length ?? 0;
+                if (prevTafs < 200 || tafs.length >= Math.floor(prevTafs * MIN_METAR_RATIO_OF_PREV)) {
+                  rt.tafConus = { data: tafs, fetched: fetchedSec };
+                }
+              },
+            }
+          : key === 'tfr' && prevTfr
+            ? { prevTfr }
+            : undefined
     );
     (rt.cache as Record<string, unknown>)[key] = {
       data,
@@ -745,6 +791,11 @@ export function getWeatherCacheSnapshot(): Pick<WeatherCache, ServerFeedKey> {
 export function getConusMetarSnapshot(): { data: MetarObservation[]; fetched: number } {
   ensureWeatherPollerStarted();
   return getRuntime().metarConus ?? { data: [], fetched: 0 };
+}
+
+export function getConusTafSnapshot(): { data: TafEntry[]; fetched: number } {
+  ensureWeatherPollerStarted();
+  return getRuntime().tafConus ?? { data: [], fetched: 0 };
 }
 
 export { LOCAL_TIMEZONE };

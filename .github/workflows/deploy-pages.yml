@@ -36,6 +36,7 @@ jobs:
           VITE_API_BASE: https://lfc-tv-proxy.lockhartflyingclub.workers.dev
           VITE_WEATHER_URL: https://data.weather.lockhartflyingclub.org/weather.json
           VITE_METAR_CONUS_URL: https://data.weather.lockhartflyingclub.org/metars-conus.json
+          VITE_TAFS_CONUS_URL: https://data.weather.lockhartflyingclub.org/tafs-conus.json
           VITE_AIRPORTS_INDEX_URL: https://data.weather.lockhartflyingclub.org/airports-index.json
         run: pnpm build:static
 
