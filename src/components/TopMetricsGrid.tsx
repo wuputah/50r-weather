@@ -212,78 +212,113 @@ function RunwayDiagramOverlay({
     return true;
   };
 
+  const secondaryItems = items.filter((it) => !it.isActive);
+  const labelEntries = items.map((it) => ({
+    it,
+    showLe: it.isActive || canPlaceSecondaryLabel(it.leLabel),
+    showHe: it.isActive || canPlaceSecondaryLabel(it.heLabel),
+  }));
+
+  const labelColor = (it: (typeof items)[number], rwy: string) => {
+    if (favoredRwy === rwy) return '#ffffff';
+    if (it.isActive) return it.favoredSide ? '#7f99b0' : '#d8e6f3';
+    return expanded ? '#8fb0df' : '#718bb5';
+  };
+
   return (
     <g>
-      {items.map((it) => {
-        const labelColor = (rwy: string) => {
-          if (favoredRwy === rwy) return '#ffffff';
-          if (it.isActive) return it.favoredSide ? '#7f99b0' : '#d8e6f3';
-          return expanded ? '#8fb0df' : '#718bb5';
-        };
-        const showLe = it.isActive || canPlaceSecondaryLabel(it.leLabel);
-        const showHe = it.isActive || canPlaceSecondaryLabel(it.heLabel);
-
-        return (
-          <g key={`${it.pair.le}-${it.pair.he}-${it.idx}`}>
-            <g transform={`translate(${it.cx} ${it.cy}) rotate(${it.angleDeg})`}>
-              <rect
-                x={-it.len / 2}
-                y={-it.stripWidth / 2}
-                width={it.len}
-                height={it.stripWidth}
-                rx={it.rx}
-                fill={it.isActive ? '#213863' : '#152748'}
-                stroke={it.isActive ? '#6f8ec2' : '#324b78'}
-                strokeWidth={it.isActive ? 0.9 : 0.5}
-              />
-              {it.isActive && it.len > 14 && (
-                <line
-                  x1={-it.len / 2 + 5}
-                  y1={0}
-                  x2={it.len / 2 - 5}
-                  y2={0}
-                  stroke="rgba(220, 234, 246, 0.55)"
-                  strokeWidth={1}
-                  strokeDasharray="3.2 3.2"
-                />
-              )}
-              {it.favoredSide && (
-                <line
-                  x1={it.favoredSide === 'le' ? -it.len / 2 + 1.4 : it.len / 2 - 1.4}
-                  y1={-it.stripWidth / 2 + 1.1}
-                  x2={it.favoredSide === 'le' ? -it.len / 2 + 1.4 : it.len / 2 - 1.4}
-                  y2={it.stripWidth / 2 - 1.1}
-                  stroke="#00c853"
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                />
-              )}
-            </g>
-            {(showLe || showHe) && (
-              <g
-                fontSize={it.isActive ? (expanded ? 7.4 : 8.2) : expanded && pairs.length > 4 ? 4.8 : 6.6}
-                fontWeight={it.isActive ? 'bold' : '600'}
-                textAnchor="middle"
-                dominantBaseline="central"
-                stroke="#06112b"
-                strokeWidth={expanded ? 1.8 : 2.2}
-                paintOrder="stroke"
-              >
-                {showLe && (
-                  <text x={it.leLabel.x} y={it.leLabel.y} fill={labelColor(it.pair.le)}>
-                    {it.leLabel.text}
-                  </text>
-                )}
-                {showHe && (
-                  <text x={it.heLabel.x} y={it.heLabel.y} fill={labelColor(it.pair.he)}>
-                    {it.heLabel.text}
-                  </text>
-                )}
-              </g>
+      {/* Pass 1: outer outline of all secondary runways */}
+      {secondaryItems.map((it) => (
+        <g key={`bg-${it.pair.le}-${it.pair.he}-${it.idx}`} transform={`translate(${it.cx} ${it.cy}) rotate(${it.angleDeg})`}>
+          <rect
+            x={-it.len / 2}
+            y={-it.stripWidth / 2}
+            width={it.len}
+            height={it.stripWidth}
+            rx={it.rx}
+            fill="#324b78"
+            stroke="#324b78"
+            strokeWidth={1.1}
+          />
+        </g>
+      ))}
+      {/* Pass 2: seamless interior fill so secondary runway borders never overlap */}
+      {secondaryItems.map((it) => (
+        <g key={`fg-${it.pair.le}-${it.pair.he}-${it.idx}`} transform={`translate(${it.cx} ${it.cy}) rotate(${it.angleDeg})`}>
+          <rect
+            x={-it.len / 2}
+            y={-it.stripWidth / 2}
+            width={it.len}
+            height={it.stripWidth}
+            rx={it.rx}
+            fill="#152748"
+            stroke="none"
+          />
+        </g>
+      ))}
+      {/* Pass 3: active best-wind runway highlighted on top */}
+      {activeItem && (
+        <g transform={`translate(${activeItem.cx} ${activeItem.cy}) rotate(${activeItem.angleDeg})`}>
+          <rect
+            x={-activeItem.len / 2}
+            y={-activeItem.stripWidth / 2}
+            width={activeItem.len}
+            height={activeItem.stripWidth}
+            rx={activeItem.rx}
+            fill="#213863"
+            stroke="#6f8ec2"
+            strokeWidth={0.9}
+          />
+          {activeItem.len > 14 && (
+            <line
+              x1={-activeItem.len / 2 + 5}
+              y1={0}
+              x2={activeItem.len / 2 - 5}
+              y2={0}
+              stroke="rgba(220, 234, 246, 0.55)"
+              strokeWidth={1}
+              strokeDasharray="3.2 3.2"
+            />
+          )}
+          {activeItem.favoredSide && (
+            <line
+              x1={activeItem.favoredSide === 'le' ? -activeItem.len / 2 + 1.4 : activeItem.len / 2 - 1.4}
+              y1={-activeItem.stripWidth / 2 + 1.1}
+              x2={activeItem.favoredSide === 'le' ? -activeItem.len / 2 + 1.4 : activeItem.len / 2 - 1.4}
+              y2={activeItem.stripWidth / 2 - 1.1}
+              stroke="#00c853"
+              strokeWidth={2}
+              strokeLinecap="round"
+            />
+          )}
+        </g>
+      )}
+      {/* Pass 4: labels rendered above all strips (secondary first, active last) */}
+      {labelEntries.map(({ it, showLe, showHe }) =>
+        showLe || showHe ? (
+          <g
+            key={`lbl-${it.pair.le}-${it.pair.he}-${it.idx}`}
+            fontSize={it.isActive ? (expanded ? 7.4 : 8.2) : expanded && pairs.length > 4 ? 4.8 : 6.6}
+            fontWeight={it.isActive ? 'bold' : '600'}
+            textAnchor="middle"
+            dominantBaseline="central"
+            stroke="#06112b"
+            strokeWidth={expanded ? 1.8 : 2.2}
+            paintOrder="stroke"
+          >
+            {showLe && (
+              <text x={it.leLabel.x} y={it.leLabel.y} fill={labelColor(it, it.pair.le)}>
+                {it.leLabel.text}
+              </text>
+            )}
+            {showHe && (
+              <text x={it.heLabel.x} y={it.heLabel.y} fill={labelColor(it, it.pair.he)}>
+                {it.heLabel.text}
+              </text>
             )}
           </g>
-        );
-      })}
+        ) : null
+      )}
     </g>
   );
 }
