@@ -993,7 +993,22 @@ function parseReportLine(line: string): ReportSegment[] {
   return segments;
 }
 
+/**
+ * Restores standard indented line breaks before TAF change groups (`FM`, `BECMG`, `TEMPO`, `PROBxx`)
+ * when given a single-line raw TAF (e.g. from AWC's `tafs.cache.xml`). Leaves METARs and already
+ * formatted multi-line TAFs intact, and keeps `PROBxx TEMPO` together on one line.
+ */
+export function formatTafLines(report: string): string {
+  const trimmed = report.trim();
+  if (!/^TAF\b/i.test(trimmed)) return report;
+  return trimmed
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .join('\n')
+    .replace(/(?<!\bPROB\d{2})(?<=\S)[ \t]+(?=(?:FM\d{6}|BECMG|TEMPO|PROB\d{2})\b)/g, '\n  ');
+}
+
 /** Parse each METAR/TAF line, coloring vis/sky flight categories and alerting on serious weather and wind shear. */
 export function parseReportLines(report: string): ReportSegment[][] {
-  return report.split(/\r?\n/).map(parseReportLine);
+  return formatTafLines(report).split(/\r?\n/).map(parseReportLine);
 }

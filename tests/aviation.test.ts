@@ -651,4 +651,21 @@ describe('parseReportLines', () => {
     ]);
     expect(tagged(4)).toEqual([['WS015/VRB25G40KT', 'wx-alert']]);
   });
+
+  it('inserts indented line breaks for single-line TAFs and keeps PROBxx TEMPO together', () => {
+    const oneLine =
+      'TAF KAUS 260058Z 2601/2706 18010KT P6SM SKC FM260500 19007KT P6SM SKC BECMG 2610/2612 3SM BR BKN015 TEMPO 2614/2616 1SM RA OVC008 PROB30 TEMPO 2618/2620 1/2SM +TSRA VV003';
+    const lines = parseReportLines(oneLine);
+    expect(lines.map((segs) => segs.map((s) => s.text).join(''))).toEqual([
+      'TAF KAUS 260058Z 2601/2706 18010KT P6SM SKC',
+      '  FM260500 19007KT P6SM SKC',
+      '  BECMG 2610/2612 3SM BR BKN015',
+      '  TEMPO 2614/2616 1SM RA OVC008',
+      '  PROB30 TEMPO 2618/2620 1/2SM +TSRA VV003',
+    ]);
+    // Per-line flight category stays isolated per period
+    expect(lines[0].filter((s) => s.className).map((s) => s.className)).toEqual(['vfr']);
+    expect(lines[2].filter((s) => s.className).map((s) => s.className)).toEqual(['mvfr', 'mvfr']);
+    expect(lines[3].filter((s) => s.className).map((s) => s.className)).toEqual(['ifr', 'ifr']);
+  });
 });
